@@ -65,9 +65,18 @@ const lineShape = z.object({
 });
 
 const exportShape = {
+  preset: z
+    .enum(['web', 'mobile', 'unity', 'godot', 'master'])
+    .optional()
+    .describe(
+      'Start from a preset (web: mp3 + JS list, mobile: m4a, unity: wav, godot: ogg vorbis, master: wav 48k); other fields override it',
+    ),
   dir: z.string().optional().describe('Target folder'),
   pattern: z.string().optional().describe('File name pattern, default {key}.{ext}'),
-  format: z.enum(['mp3', 'ogg', 'm4a', 'wav']).optional(),
+  format: z
+    .enum(['mp3', 'ogg', 'ogg-vorbis', 'm4a', 'wav'])
+    .optional()
+    .describe('ogg = Opus (web), ogg-vorbis = game engines'),
   bitrateKbps: z.number().optional(),
   sampleRate: z.number().optional(),
   mono: z.boolean().optional(),
@@ -179,7 +188,11 @@ export async function runMcp(): Promise<void> {
         export: z.object(exportShape).optional(),
       },
     },
-    wrap(({ project, ...patch }) => core.updateProject(shared(project).id, patch as core.ProjectPatch)),
+    wrap(({ project, export: exp, ...patch }) => {
+      const { preset, ...fields } = exp ?? {};
+      const exportPatch = exp ? { ...(preset ? core.EXPORT_PRESETS[preset] : {}), ...fields } : undefined;
+      return core.updateProject(shared(project).id, { ...patch, export: exportPatch } as core.ProjectPatch);
+    }),
   );
 
   server.registerTool(
@@ -407,6 +420,29 @@ export async function runMcp(): Promise<void> {
         last30Days: core.usageSummary(30),
         quotas,
       };
+    }),
+  );
+
+  server.registerPrompt(
+    'voice_game_dialogue',
+    {
+      description: 'Cast and voice a game or story dialogue script, then export it for a game engine.',
+      argsSchema: {
+        project: z.string(),
+        file: z.string().describe('Path of the dialogue script ([Character] line, CSV, JSON, YAML…)'),
+        engine: z.string().optional().describe('unity, godot, web or mobile (default unity)'),
+      },
+    },
+    ({ project, file, engine }) => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Using the rawi-studio tools: create the project "${project}" if it does not exist, import ${file} (import_script), list the characters, then propose a voice for each one from list_providers / list_voices (say why, and keep voices distinct and age-appropriate). After I agree, set the cast with update_project, apply the "${engine ?? 'unity'}" export preset, estimate, generate the missing lines and export. Report the cost estimate before generating.`,
+          },
+        },
+      ],
     }),
   );
 

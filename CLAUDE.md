@@ -1,6 +1,7 @@
 # Rawi Studio — notes for Claude
 
-Multi-provider voice-over studio (desktop + CLI + MCP). Plan and milestones: `docs/PLAN.md`
+Multi-provider voice-over studio for apps and games (desktop + CLI + MCP). General-purpose: keep
+app-specific names, paths and presets out of the code (projects hold those). Plan and milestones: `docs/PLAN.md`
 (Arabic: `docs/PLAN.ar.md`). Keep both plan files in sync when scope changes.
 
 ## Stack (category P1 + A1)
@@ -42,7 +43,12 @@ RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
 - MCP generation goes through `core.generate({ source: 'mcp' })`, which enforces the per-call and
   per-day limits and the per-project MCP switch. Keep it that way for any new generating tool.
 - Do not auto-diacritize Quran text. Quran spans must come from verified Uthmani text.
-- Adding a provider: implement `Provider` in `packages/core/src/providers/<id>.ts`, register it in
-  `providers/index.ts`, add its env var in `secrets.ts`. Verify model IDs and request shapes against
-  the provider's current docs; do not pin from memory.
+- Adding a provider: implement `Provider` in `packages/core/src/providers/<id>.ts` (set `envVar`,
+  `keyUrl`, `keyFormat` for multi-part keys, `needsKey: false` for local engines, `emotions` if it
+  has named styles) and register it in `providers/index.ts`. Use the helpers in `providers/http.ts`
+  (`failure`, `googleFailure`, `splitKey`) so errors map to auth / quota / retry-after. Verify model
+  IDs and request shapes against the provider's current docs and note the date in the file header;
+  do not pin from memory. Add a mocked-fetch test in `packages/core/test/providers.test.ts`.
+- Export presets live in `EXPORT_PRESETS` (`packages/core/src/types.ts`); the renderer imports them
+  from `@rawi/core/types`, which must stay free of Node imports.
 - UI: logical CSS properties only (RTL), every string in both languages.

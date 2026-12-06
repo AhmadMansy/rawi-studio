@@ -30,6 +30,10 @@ const api = {
       defaultModel: p.defaultModel,
       defaultVoice: p.defaultVoice,
       hasKey: core.hasKey(p.id),
+      needsKey: p.needsKey !== false,
+      keyFormat: p.keyFormat,
+      keyUrl: p.keyUrl,
+      emotions: p.emotions ?? [],
     })),
   keyStatus: (provider: string) => core.keyStatus(provider),
   addKey: (provider: string, value: string, label?: string) => {
@@ -39,9 +43,27 @@ const api = {
   moveKey: (id: string, delta: number) => core.moveKey(id, delta),
   removeKey: (id: string) => core.removeKey(id),
   testKey: (provider: string, id: string) => core.testKey(provider, id),
-  listModels: (provider: string) => core.provider(provider).listModels(core.getKey(provider) ?? ''),
-  listVoices: (provider: string, search?: string) =>
-    core.provider(provider).listVoices(core.getKey(provider) ?? '', search),
+  /* Without a key, providers with a fixed list still answer; the others return nothing. */
+  listModels: (provider: string) => {
+    const key = core.getKey(provider);
+    return core
+      .provider(provider)
+      .listModels(key ?? '')
+      .catch((e: unknown) => {
+        if (key || core.provider(provider).needsKey === false) throw e;
+        return [];
+      });
+  },
+  listVoices: (provider: string, search?: string) => {
+    const key = core.getKey(provider);
+    return core
+      .provider(provider)
+      .listVoices(key ?? '', search)
+      .catch((e: unknown) => {
+        if (key || core.provider(provider).needsKey === false) throw e;
+        return [];
+      });
+  },
   providerUsage: (provider: string, keyId?: string) => core.keyUsage(provider, keyId),
   previewVoice: async (v: core.Voicing, text: string) => {
     const r = await core.previewVoice(v, text);
@@ -121,6 +143,9 @@ const api = {
   },
   reveal: (p: string) => shell.showItemInFolder(p),
   openFolder: (p: string) => shell.openPath(p),
+  openUrl: (url: string) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+  },
 };
 
 export type Api = typeof api;

@@ -68,6 +68,15 @@ describe('engine', () => {
     expect(fs.readFileSync(path.join(out, 'voices.js'), 'utf8')).toContain('window.TEST_VOICES = ["extra","hello"]');
     expect(fs.statSync(path.join(out, 'hello.mp3')).size).toBeGreaterThan(1000);
 
+    // Game-engine preset: Ogg Vorbis files with a .ogg extension and a JSON manifest.
+    const godot = path.join(tmp, 'godot');
+    core.updateProject(pid, { export: { ...core.EXPORT_PRESETS.godot, dir: godot, manifestPath: '' } });
+    await core.exportProject(pid);
+    const ogg = fs.readFileSync(path.join(godot, 'hello.ogg'));
+    expect(ogg.subarray(0, 4).toString('latin1')).toBe('OggS');
+    expect(ogg.includes(Buffer.from('vorbis'))).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(godot, 'manifest.json'), 'utf8')).clips).toHaveLength(2);
+
     core.upsertLines(pid, [{ key: 'hello', text: 'مرحبا بكم' }]);
     expect(core.getLines(pid, { keys: ['hello'] })[0]).toMatchObject({ status: 'draft', approvedTakeId: null });
   });

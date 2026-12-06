@@ -1,9 +1,10 @@
 import { pcmToWav } from '../audio.ts';
+import { googleFailure } from './http.ts';
 import { type ModelInfo, type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /*
  * Gemini TTS. Two request shapes exist:
- *  - generateContent (the 2.5 / 3.1 preview models; the shape quran-train's script uses)
+ *  - generateContent (the 2.5 / 3.1 preview models)
  *  - the Interactions API (the 3.8 models, per the 2026 docs)
  * We try the shape we last saw work for a model and fall back to the other on 400/404.
  */
@@ -64,33 +65,7 @@ async function post(url: string, key: string, body: unknown): Promise<unknown> {
     signal: AbortSignal.timeout(180_000),
   });
   if (res.ok) return res.json();
-  throw await geminiError(res);
-}
-
-async function geminiError(res: Response): Promise<ProviderError> {
-  const text = await res.text();
-  const quota = res.status === 429 || /RESOURCE_EXHAUSTED/.test(text);
-  const auth =
-    !quota &&
-    (res.status === 401 ||
-      res.status === 403 ||
-      /API_KEY_INVALID|API key not valid|API key expired|PERMISSION_DENIED|billing|location is not supported/i.test(
-        text,
-      ));
-  const delay = Number(text.match(/"retryDelay":\s*"(\d+(?:\.\d+)?)s"/)?.[1] ?? Number.NaN);
-  let retryAfterMs = Number.isFinite(delay) ? Math.ceil(delay * 1000) : undefined;
-  if (quota && /PerDay/i.test(text)) retryAfterMs = Math.max(retryAfterMs ?? 0, 3_600_000);
-  let message = text.slice(0, 400);
-  try {
-    const m = (JSON.parse(text) as { error?: { message?: string } }).error?.message;
-    if (m) message = m;
-  } catch {
-    /* not JSON */
-  }
-  return new ProviderError(`Gemini HTTP ${res.status}: ${message}`, res.status, quota, {
-    auth,
-    retryAfterMs,
-  });
+  throw await googleFailure('Gemini', res);
 }
 
 function findAudio(node: unknown): { data: string; mime?: string } | null {
@@ -115,6 +90,8 @@ export const gemini: Provider = {
   capabilities: ['tts', 'voices', 'styleInstructions', 'multiSpeaker'],
   defaultModel: 'gemini-3.8-flash-tts',
   defaultVoice: 'Leda',
+  envVar: 'GEMINI_API_KEY',
+  keyUrl: 'https://aistudio.google.com/apikey',
 
   async listModels() {
     return MODELS;
@@ -125,7 +102,7 @@ export const gemini: Provider = {
       headers: { 'x-goog-api-key': key },
       signal: AbortSignal.timeout(30_000),
     });
-    if (!res.ok) throw await geminiError(res);
+    if (!res.ok) throw await googleFailure('Gemini', res);
   },
 
   async listVoices(_key, search) {

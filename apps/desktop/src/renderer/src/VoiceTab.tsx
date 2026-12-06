@@ -13,10 +13,7 @@ export function VoicePicker({ value, onChange, inherit }: { value: V; onChange: 
   const providerId = value.provider ?? inherit?.provider ?? 'gemini';
   const prov = providers?.find((p) => p.id === providerId);
   const [models] = useLoad(() => api.listModels(providerId), [providerId, prov?.hasKey]);
-  const [voices, , voiceErr] = useLoad(
-    () => (prov && (prov.hasKey || providerId === 'gemini') ? api.listVoices(providerId) : Promise.resolve([])),
-    [providerId, prov?.hasKey],
-  );
+  const [voices, , voiceErr] = useLoad(() => api.listVoices(providerId), [providerId, prov?.hasKey]);
   const [search, setSearch] = useState('');
   const [sample, setSample] = useState(t('sampleDefault'));
   const [busy, setBusy] = useState(false);
@@ -119,7 +116,7 @@ export function VoicePicker({ value, onChange, inherit }: { value: V; onChange: 
           </select>
         </Field>
       </div>
-      {prov && !prov.hasKey && <p className="warn">{t('noKey')}</p>}
+      {prov?.needsKey && !prov.hasKey && <p className="warn">{t('noKey')}</p>}
       {voiceErr && <p className="warn">{voiceErr}</p>}
       {(voices?.length ?? 0) > 12 && (
         <input
@@ -139,21 +136,40 @@ export function VoicePicker({ value, onChange, inherit }: { value: V; onChange: 
           />
         </Field>
       )}
-      {caps.has('voiceSettings') && (
-        <div className="grid3">
-          {num('speed', 0.7, 1.2, 0.05, t('speed'))}
-          {num('stability', 0, 1, 0.05, t('stability'))}
-          {num('similarity', 0, 1, 0.05, t('similarity'))}
-          {num('styleExaggeration', 0, 1, 0.05, t('styleExaggeration'))}
-          {caps.has('seed') && (
-            <Field label={t('seed')}>
-              <input
-                type="number"
-                value={value.settings?.seed ?? ''}
-                onChange={(e) => setS('seed', e.target.value === '' ? undefined : Number(e.target.value))}
-              />
-            </Field>
-          )}
+      <div className="grid3">
+        {caps.has('speed') && num('speed', 0.5, 1.5, 0.05, t('speed'))}
+        {caps.has('voiceSettings') && (
+          <>
+            {num('stability', 0, 1, 0.05, t('stability'))}
+            {num('similarity', 0, 1, 0.05, t('similarity'))}
+            {num('styleExaggeration', 0, 1, 0.05, t('styleExaggeration'))}
+          </>
+        )}
+        {caps.has('emotion') && (prov?.emotions.length ?? 0) > 0 && (
+          <Field label={t('emotion')}>
+            <select
+              value={value.settings?.emotion ?? ''}
+              onChange={(e) => setS('emotion', e.target.value || undefined)}
+            >
+              <option value="">{t('none')}</option>
+              {prov?.emotions.map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {caps.has('seed') && (
+          <Field label={t('seed')}>
+            <input
+              type="number"
+              value={value.settings?.seed ?? ''}
+              onChange={(e) => setS('seed', e.target.value === '' ? undefined : Number(e.target.value))}
+            />
+          </Field>
+        )}
+        {caps.has('languageCode') && (
           <Field label={t('languageCode')}>
             <input
               value={value.settings?.languageCode ?? ''}
@@ -161,8 +177,8 @@ export function VoicePicker({ value, onChange, inherit }: { value: V; onChange: 
               onChange={(e) => setS('languageCode', e.target.value || undefined)}
             />
           </Field>
-        </div>
-      )}
+        )}
+      </div>
       {!inherit && (
         <Field label={t('fallbackModels')} wide>
           <input

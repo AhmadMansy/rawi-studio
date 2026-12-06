@@ -47,7 +47,12 @@ export async function durationMs(file: string): Promise<number | null> {
   return null;
 }
 
-export type AudioFormat = 'mp3' | 'ogg' | 'm4a' | 'wav';
+/** ogg = Opus in Ogg (web); ogg-vorbis = Vorbis in Ogg (Unity, Godot and most game engines). */
+export type AudioFormat = 'mp3' | 'ogg' | 'ogg-vorbis' | 'm4a' | 'wav';
+export const AUDIO_FORMATS: AudioFormat[] = ['mp3', 'ogg', 'ogg-vorbis', 'm4a', 'wav'];
+
+/** File extension for a format. */
+export const extOf = (f: AudioFormat) => (f === 'ogg-vorbis' ? 'ogg' : f);
 
 export interface ProcessOptions {
   format: AudioFormat;
@@ -59,7 +64,7 @@ export interface ProcessOptions {
   loudnessLufs?: number;
 }
 
-/* Same chain quran-train's gen-voices.mjs uses, made configurable. */
+/* Trim leading/trailing silence, normalise loudness (EBU R128), then encode. */
 export async function processAudio(input: string, output: string, o: ProcessOptions): Promise<void> {
   const filters: string[] = [];
   if (o.trimSilence) {
@@ -78,6 +83,7 @@ export async function processAudio(input: string, output: string, o: ProcessOpti
   const codec: Record<AudioFormat, string[]> = {
     mp3: ['-c:a', 'libmp3lame'],
     ogg: ['-c:a', 'libopus'],
+    'ogg-vorbis': ['-c:a', 'libvorbis'],
     m4a: ['-c:a', 'aac'],
     wav: ['-c:a', 'pcm_s16le'],
   };

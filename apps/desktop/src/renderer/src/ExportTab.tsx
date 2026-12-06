@@ -1,19 +1,16 @@
 import { useState } from 'react';
-import { api, type ExportProfile, type Project } from './api.ts';
+import { api, EXPORT_PRESETS, type ExportPresetId, type ExportProfile, type Project } from './api.ts';
 import { useI18n } from './i18n.ts';
 import { cleanError, Field, useToast } from './ui.tsx';
 
-const QURAN_TRAIN: Partial<ExportProfile> = {
-  pattern: '{key}.{ext}',
-  format: 'mp3',
-  bitrateKbps: 64,
-  sampleRate: 24000,
-  mono: true,
-  trimSilence: true,
-  loudnessLufs: -16,
-  manifest: 'js-global',
-  manifestGlobal: 'QURAN_TRAIN_VOICES',
-};
+const PRESETS: ExportPresetId[] = ['web', 'mobile', 'unity', 'godot', 'master'];
+const FORMATS: [ExportProfile['format'], string][] = [
+  ['mp3', 'MP3'],
+  ['m4a', 'M4A (AAC)'],
+  ['ogg', 'Ogg Opus (web)'],
+  ['ogg-vorbis', 'Ogg Vorbis (games)'],
+  ['wav', 'WAV'],
+];
 
 export function ExportTab({ project, onSaved }: { project: Project; onSaved: () => void }) {
   const { t } = useI18n();
@@ -69,9 +66,12 @@ export function ExportTab({ project, onSaved }: { project: Project; onSaved: () 
           </Field>
         </div>
         <div className="row">
-          <button type="button" onClick={() => set(QURAN_TRAIN)}>
-            {t('presetQuranTrain')}
-          </button>
+          <span className="small muted">{t('presets')}:</span>
+          {PRESETS.map((id) => (
+            <button key={id} type="button" title={t(`presetHint_${id}`)} onClick={() => set(EXPORT_PRESETS[id])}>
+              {t(`preset_${id}`)}
+            </button>
+          ))}
         </div>
         <div className="grid3">
           <Field label={t('pattern')}>
@@ -79,8 +79,10 @@ export function ExportTab({ project, onSaved }: { project: Project; onSaved: () 
           </Field>
           <Field label={t('format')}>
             <select value={p.format} onChange={(e) => set({ format: e.target.value as ExportProfile['format'] })}>
-              {['mp3', 'ogg', 'm4a', 'wav'].map((f) => (
-                <option key={f}>{f}</option>
+              {FORMATS.map(([f, label]) => (
+                <option key={f} value={f}>
+                  {label}
+                </option>
               ))}
             </select>
           </Field>

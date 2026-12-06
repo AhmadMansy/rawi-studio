@@ -13,7 +13,7 @@ export interface Voicing {
 }
 
 export interface ExportProfile {
-  /** Target folder, e.g. C:\...\quran-train\web\audio\voice */
+  /** Target folder, e.g. <your app>/assets/audio/voice */
   dir?: string;
   /** {key} and {ext} are replaced. */
   pattern: string;
@@ -27,9 +27,64 @@ export interface ExportProfile {
   only: 'approved' | 'latest';
   manifest: 'none' | 'json' | 'js-global';
   manifestPath?: string;
-  /** For js-global: window.<name> = [keys] (quran-train's voices.js). */
+  /** For js-global: window.<name> = [keys]. */
   manifestGlobal?: string;
 }
+
+export type ExportPresetId = 'web' | 'mobile' | 'unity' | 'godot' | 'master';
+
+/** Starting points for common targets. Folder and manifest path stay with the project. */
+export const EXPORT_PRESETS: Record<ExportPresetId, Partial<ExportProfile>> = {
+  /** Web apps and PWAs: small MP3s plus a JS list of the clips. */
+  web: {
+    format: 'mp3',
+    bitrateKbps: 64,
+    sampleRate: 24000,
+    mono: true,
+    trimSilence: true,
+    loudnessLufs: -16,
+    manifest: 'js-global',
+    manifestGlobal: 'VOICES',
+  },
+  /** Native and hybrid mobile apps (iOS, Android, Capacitor, Flutter, React Native). */
+  mobile: {
+    format: 'm4a',
+    bitrateKbps: 64,
+    sampleRate: 24000,
+    mono: true,
+    trimSilence: true,
+    loudnessLufs: -16,
+    manifest: 'json',
+  },
+  /** Unity re-encodes on import, so give it clean WAV and a JSON manifest. */
+  unity: {
+    format: 'wav',
+    sampleRate: 44100,
+    mono: true,
+    trimSilence: true,
+    loudnessLufs: -16,
+    manifest: 'json',
+  },
+  /** Godot (and most engines) stream Ogg Vorbis. */
+  godot: {
+    format: 'ogg-vorbis',
+    bitrateKbps: 96,
+    sampleRate: 44100,
+    mono: true,
+    trimSilence: true,
+    loudnessLufs: -16,
+    manifest: 'json',
+  },
+  /** Lossless masters to archive or hand to an audio editor; untrimmed keeps word timings. */
+  master: {
+    format: 'wav',
+    sampleRate: 48000,
+    mono: true,
+    trimSilence: false,
+    loudnessLufs: -16,
+    manifest: 'json',
+  },
+};
 
 export interface ProjectSettings {
   voicing: Voicing;

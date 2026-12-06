@@ -6,7 +6,13 @@ export type Capability =
   | 'wordTimestamps'
   | 'seed'
   | 'usage'
-  | 'multiSpeaker';
+  | 'multiSpeaker'
+  /** Speaking-rate multiplier (settings.speed). */
+  | 'speed'
+  /** Language hint (settings.languageCode). */
+  | 'languageCode'
+  /** A named emotion or speaking style from Provider.emotions (settings.emotion). */
+  | 'emotion';
 
 export interface ModelInfo {
   id: string;
@@ -36,6 +42,7 @@ export interface VoiceSettings {
   speakerBoost?: boolean;
   seed?: number;
   languageCode?: string;
+  emotion?: string;
 }
 
 export interface SynthRequest {
@@ -76,6 +83,16 @@ export interface Provider {
   capabilities: Capability[];
   defaultModel: string;
   defaultVoice: string;
+  /** False for local engines that need no API key. */
+  needsKey?: boolean;
+  /** How the key is written when it has several parts, e.g. "region:key". */
+  keyFormat?: string;
+  /** Environment variable for the key (a plural …S variable may hold several). */
+  envVar?: string;
+  /** Where to create a key. */
+  keyUrl?: string;
+  /** Names accepted by settings.emotion. */
+  emotions?: string[];
   listModels(key: string): Promise<ModelInfo[]>;
   listVoices(key: string, search?: string): Promise<VoiceInfo[]>;
   synthesize(key: string, req: SynthRequest): Promise<SynthResult>;

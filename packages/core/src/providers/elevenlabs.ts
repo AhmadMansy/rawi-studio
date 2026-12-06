@@ -58,9 +58,11 @@ const acceptsLanguageCode = (model: string) => !/multilingual_v2/.test(model);
 export const elevenlabs: Provider = {
   id: 'elevenlabs',
   label: 'ElevenLabs',
-  capabilities: ['tts', 'voices', 'voiceSettings', 'wordTimestamps', 'seed', 'usage'],
+  capabilities: ['tts', 'voices', 'voiceSettings', 'wordTimestamps', 'seed', 'usage', 'speed', 'languageCode'],
   defaultModel: 'eleven_v4',
   defaultVoice: '',
+  envVar: 'ELEVENLABS_API_KEY',
+  keyUrl: 'https://elevenlabs.io/app/settings/api-keys',
 
   async listModels(key) {
     try {

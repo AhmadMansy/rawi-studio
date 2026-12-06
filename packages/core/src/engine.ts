@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { durationMs, processAudio } from './audio.ts';
+import { durationMs, extOf, processAudio } from './audio.ts';
 import { openDb } from './db.ts';
 import { type FieldMapping, type ImportFormat, parseScript, type ScriptLine } from './importers.ts';
 import { takesDir } from './paths.ts';
@@ -747,7 +747,7 @@ export function keyStatus(providerId: string): KeyStatus[] {
 export async function testKey(providerId: string, keyId: string): Promise<{ ok: boolean; error?: string }> {
   const prov = provider(providerId);
   const value = keySecret(keyId);
-  if (!value) return { ok: false, error: 'Key not found.' };
+  if (value === null) return { ok: false, error: 'Key not found.' };
   try {
     if (prov.verifyKey) await prov.verifyKey(value);
     else await prov.listVoices(value);
@@ -939,7 +939,7 @@ export async function exportProject(
       skipped.push({ key: line.key, reason: prof.only === 'approved' ? 'not approved' : 'no take' });
       continue;
     }
-    const name = prof.pattern.replaceAll('{key}', line.key).replaceAll('{ext}', prof.format);
+    const name = prof.pattern.replaceAll('{key}', line.key).replaceAll('{ext}', extOf(prof.format));
     jobs.push({ line, take, name, out: path.join(prof.dir, name) });
   }
   // ffmpeg runs are independent: process several at once, keep the manifest in line order.
@@ -975,8 +975,8 @@ export async function exportProject(
         `${JSON.stringify({ project: p.name, generatedAt: new Date().toISOString(), clips: manifest }, null, 2)}\n`,
       );
     } else {
-      // Lists every clip in the folder, like quran-train's scripts/voice-manifest.mjs.
-      const ext = `.${prof.format}`;
+      // window.NAME = [every clip key in the folder], for plain web apps without a build step.
+      const ext = `.${extOf(prof.format)}`;
       const all = fs
         .readdirSync(prof.dir)
         .filter((f) => f.endsWith(ext))

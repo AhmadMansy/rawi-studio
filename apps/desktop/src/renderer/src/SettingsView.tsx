@@ -192,12 +192,37 @@ function ProviderKeys({ provider: p, onChange }: { provider: ProviderSummary; on
     <div className="provider-block">
       <div className="row">
         <strong className="grow">{p.label}</strong>
-        <span className={`small ${keys?.length ? 'ok-text' : 'muted'}`}>
-          {keys?.length ? t('keysCount', { n: keys.length }) : t('keyMissing')}
-        </span>
-        <button type="button" onClick={() => setAdding(!adding)}>
-          {t('addKey')}
-        </button>
+        {!p.needsKey ? (
+          <>
+            <span className="small muted">{t('noKeyNeeded')}</span>
+            {notes.local && <span className="small">{notes.local}</span>}
+            <button
+              type="button"
+              onClick={() =>
+                act(async () => {
+                  const r = await api.testKey(p.id, 'local');
+                  note('local', r.ok ? `✓ ${t('keyWorks')}` : `✗ ${r.error}`);
+                })
+              }
+            >
+              {t('testKey')}
+            </button>
+          </>
+        ) : (
+          <>
+            <span className={`small ${keys?.length ? 'ok-text' : 'muted'}`}>
+              {keys?.length ? t('keysCount', { n: keys.length }) : t('keyMissing')}
+            </span>
+            {p.keyUrl && (
+              <button type="button" className="link" onClick={() => api.openUrl(p.keyUrl as string)}>
+                {t('getKey')}
+              </button>
+            )}
+            <button type="button" onClick={() => setAdding(!adding)}>
+              {t('addKey')}
+            </button>
+          </>
+        )}
       </div>
 
       {keys && keys.length > 0 && (
@@ -332,7 +357,7 @@ function ProviderKeys({ provider: p, onChange }: { provider: ProviderSummary; on
             autoComplete="off"
             className="grow mono"
             dir="ltr"
-            placeholder={t('pasteKey')}
+            placeholder={p.keyFormat ?? t('pasteKey')}
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />

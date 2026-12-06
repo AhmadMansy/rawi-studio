@@ -15,7 +15,7 @@ const HELP = `Rawi Studio CLI
   rawi generate <project> [--keys a,b] [--missing] [--force] [--approve]
   rawi export <project> [--dir <folder>]
   rawi voices <provider> [search]
-  rawi key add <provider> [--label name]     add a key, read from stdin (gemini, elevenlabs);
+  rawi key add <provider> [--label name]     add a key, read from stdin;
                                              several keys are tried in order when one is used up
   rawi key list [provider]                   keys, today's characters, which are resting
   rawi key test <provider> [key-id]
@@ -115,7 +115,10 @@ async function main(argv: string[]) {
         const out: string[] = [];
         for (const id of ids) {
           const keys = core.keyStatus(id);
-          out.push(`${id}: ${keys.length ? `${keys.length} key(s)` : 'no key'}`);
+          const keyless = core.provider(id).needsKey === false;
+          out.push(
+            `${id}: ${keyless ? 'runs locally, no key needed' : keys.length ? `${keys.length} key(s)` : 'no key'}`,
+          );
           for (const k of keys) {
             const rest = k.resting
               .map((r) => `resting${r.model ? ` for ${r.model}` : ''} until ${new Date(r.until).toLocaleTimeString()}`)
@@ -136,7 +139,11 @@ async function main(argv: string[]) {
         return print(`Saved ${k.label} (${k.hint}) as ${k.id} in the system keychain.`);
       }
       if (sub === 'test' && pos[1]) {
-        const ids = pos[2] ? [pos[2]] : core.listKeys(pos[1]).map((k) => k.id);
+        const ids = pos[2]
+          ? [pos[2]]
+          : core.provider(pos[1]).needsKey === false
+            ? ['local']
+            : core.listKeys(pos[1]).map((k) => k.id);
         for (const id of ids) {
           const r = await core.testKey(pos[1], id);
           print(`${id}: ${r.ok ? 'OK' : r.error}`);

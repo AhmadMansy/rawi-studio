@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Entry } from '@napi-rs/keyring';
 import { openDb } from './db.ts';
+import { PROVIDERS } from './providers/index.ts';
 
 /*
  * API keys live in the operating-system keychain (Windows Credential Manager,
@@ -8,15 +9,15 @@ import { openDb } from './db.ts';
  * MCP responses. The database only keeps the list: label, last 4 characters,
  * order and on/off, so a provider can have several keys that are tried in order.
  *
- * Environment variables come first: GEMINI_API_KEY, plus GEMINI_API_KEYS with
- * several keys separated by commas (same for ELEVENLABS_API_KEY[S]).
+ * Environment variables come first: each provider's envVar (GEMINI_API_KEY, …), plus
+ * the plural form (GEMINI_API_KEYS) with several keys separated by commas.
  * RAWI_KEYSTORE=memory keeps secrets in memory (tests).
  */
 const SERVICE = 'rawi-studio';
-const ENV: Record<string, string> = {
-  gemini: 'GEMINI_API_KEY',
-  elevenlabs: 'ELEVENLABS_API_KEY',
-};
+const envName = (provider: string) => PROVIDERS.find((p) => p.id === provider)?.envVar;
+/** Local engines (needsKey: false) get this stand-in key. */
+export const LOCAL_KEY = { id: 'local', label: 'local', value: '' };
+const keyless = (provider: string) => PROVIDERS.find((p) => p.id === provider)?.needsKey === false;
 
 const memory = new Map<string, string>();
 const useMemory = () => process.env.RAWI_KEYSTORE === 'memory';
@@ -56,7 +57,7 @@ export interface KeyInfo {
 const hintOf = (v: string) => (v.length > 8 ? `…${v.slice(-4)}` : '…');
 
 function envKeys(provider: string): { info: KeyInfo; value: string }[] {
-  const name = ENV[provider];
+  const name = envName(provider);
   if (!name) return [];
   const values = [process.env[name] ?? '', ...(process.env[`${name}S`] ?? '').split(/[\s,;]+/)]
     .map((s) => s.trim())
@@ -118,10 +119,12 @@ export function activeKeys(provider: string): { id: string; label: string; value
     const value = readSecret(r.id);
     if (value) out.push({ id: r.id, label: r.label, value });
   }
+  if (!out.length && keyless(provider)) out.push(LOCAL_KEY);
   return out;
 }
 
 export function keySecret(id: string): string | null {
+  if (id === LOCAL_KEY.id) return '';
   if (id.startsWith('env:')) {
     const [, provider = ''] = id.split(':');
     return envKeys(provider).find((k) => k.info.id === id)?.value ?? null;

@@ -31,6 +31,7 @@ export const api = new Proxy({} as Client, {
 
 export type {
   AppSettings,
+  ExportPresetId,
   ExportProfile,
   Line,
   LineStatus,
@@ -41,5 +42,6 @@ export type {
   VoiceInfo,
   Voicing,
 } from '@rawi/core';
+export { EXPORT_PRESETS } from '@rawi/core/types';
 
 export const takeUrl = (id: string) => `rawi-audio://take/${encodeURIComponent(id)}`;

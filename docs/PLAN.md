@@ -2,9 +2,10 @@
 
 > العربية: [PLAN.ar.md](PLAN.ar.md)
 
-A desktop studio that turns scripts into voice-over with any provider (Gemini, ElevenLabs, more
-later), keeps every take, fixes Arabic pronunciation, and exports straight into an app. Claude can
-drive all of it over MCP. First users: quran-train and the upcoming kids apps.
+A desktop studio that turns scripts into voice-over with any provider, keeps every take, fixes
+Arabic pronunciation, and exports straight into an app or a game. Claude can drive all of it over
+MCP. It is general-purpose: any team making Arabic/English apps, games or stories; the first users
+are a team's educational apps and kids' games.
 
 ## Stack
 
@@ -44,17 +45,18 @@ revision counter and refreshes when Claude or the CLI changes a project.
   models; then the model fallback chain. Rest state is in the database, so the app, CLI and MCP share it.
 - **Export profile**: folder, file pattern, format, bitrate, sample rate, mono, trim silence,
   loudness (LUFS), approved-only or newest, manifest (JSON with text, duration and timings, or a JS
-  global like quran-train's `voices.js`).
+  global `window.VOICES = [...]` for plain web apps). Presets: web, mobile, Unity, Godot, master.
 
 ## Milestones
 
-| #      | Scope                                                                                                                                                                                                                                                                                 | Status                                                             |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| **M0** | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine) |
-| **M1** | Tashkeel: local ONNX engine(s), LLM tashkeel (Claude/Gemini), cloud APIs, side-by-side diff, per-word picker, word locks; Quran spans from the verified Uthmani text                                                                                                                  | Next                                                               |
-| **M2** | OpenAI, Azure Speech (SSML phonemes), Google Cloud TTS, local Voxarium/Piper; voice library with favorites; voice presets; whole-project provider switch                                                                                                                              |                                                                    |
-| **M3** | QA: transcribe takes back (STT) and flag mismatches, duration/clipping/silence checks, review queue; waveform with words; forced alignment for providers without timestamps                                                                                                           |                                                                    |
-| **M4** | Sound effects, music, voice design and cloning, translate-and-voice (AR↔EN), word splicing between takes, Python sidecar models, packaging (installer, auto-update)                                                                                                                   |                                                                    |
+| #       | Scope                                                                                                                                                                                                                                                                                 | Status                                                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
+| **M1**  | Tashkeel: local ONNX engine(s), LLM tashkeel (Claude/Gemini), cloud APIs, side-by-side diff, per-word picker, word locks; Quran spans from the verified Uthmani text                                                                                                                  | Next                                                                                                                       |
+| **M2a** | Providers: Azure Speech, Google Cloud TTS, OpenAI, Amazon Polly, Cartesia, Fish Audio, MiniMax, Voxarium (local); export presets for web, mobile, Unity, Godot                                                                                                                        | **Done** (request shapes checked against each provider's docs and their live bad-key replies; real generation not yet run) |
+| **M2b** | Voice library with favorites and previews across providers; voice presets; whole-project provider switch; Azure SSML phonemes from the lexicon                                                                                                                                        | After M1                                                                                                                   |
+| **M3**  | QA: transcribe takes back (STT) and flag mismatches, duration/clipping/silence checks, review queue; waveform with words; forced alignment for providers without timestamps                                                                                                           |                                                                                                                            |
+| **M4**  | Sound effects, music, voice design and cloning, translate-and-voice (AR↔EN), word splicing between takes, Python sidecar models, packaging (installer, auto-update)                                                                                                                   |                                                                                                                            |
 
 ## Quran rule
 
@@ -72,6 +74,9 @@ Guardrails: per-call and per-day character limits for MCP (Settings), projects c
 MCP, keys are never returned.
 
 ## Provider notes (checked 2026-12-06)
+
+Hume's TTS API was retired on 2026-11-13, so it is not included. Each adapter's header comment
+records what was checked and when.
 
 - **Gemini**: 3.8 Flash TTS / Flash-Lite TTS use the Interactions API; the 2.5/3.1 preview models use
   `generateContent`. The adapter tries the right shape and falls back to the other. 30 prebuilt

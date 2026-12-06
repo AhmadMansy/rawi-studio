@@ -1,48 +1,87 @@
 # Rawi Studio · راوي ستوديو
 
-Turn scripts into voice-over with any provider, keep every take, fix Arabic pronunciation, and
-export straight into your app. Claude can drive it over MCP.
+A desktop studio for the voice-over in apps and games. Paste or import your scripts, pick a
+provider and a voice per character, fix Arabic pronunciation, keep every take, and export
+the clips straight into a web app, a mobile app, Unity or Godot. Claude (or any MCP client)
+can drive all of it.
 
-حوّل النصوص إلى تعليق صوتي بأي مزوّد، واحتفظ بكل تسجيل، واضبط نطق العربية، وصدّر الملفات مباشرة
-إلى تطبيقك. ويستطيع Claude تشغيله عبر MCP.
+استوديو على سطح المكتب للتعليق الصوتي في التطبيقات والألعاب. استورد نصوصك، واختر المزوّد
+والصوت لكل شخصية، واضبط نطق العربية، واحتفظ بكل تسجيل، ثم صدّر الملفات مباشرة إلى تطبيق ويب
+أو جوال أو إلى Unity وGodot. ويستطيع Claude (أو أي عميل MCP) تشغيل كل ذلك.
 
 Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar.md)
+
+## What it does
+
+- **Any script format**: plain lines (`key: text`, `[Character] text`), CSV/TSV, JSON (arrays,
+  key→text maps, nested i18n files), YAML, SRT, Markdown, or a folder of existing clips.
+- **10 voice providers** (below), several API keys per provider with automatic failover, and a
+  backup-model chain when a model's quota runs out.
+- **Cast**: a default voice per project, a voice per character, and per-line overrides.
+- **Takes**: every generation is kept; approve the best one. Identical requests reuse the take
+  for free. Editing the text drops the approval.
+- **Pronunciation lexicon** applied before any provider, per project or global.
+- **Export presets**: Web app (MP3 + `window.VOICES` list), Mobile app (M4A), Unity (WAV),
+  Godot (Ogg Vorbis), Master (lossless WAV). Silence trim, loudness normalisation and a JSON
+  manifest (text, duration, word timings).
+- **Arabic first**: RTL interface in Arabic and English, tashkeel field per line, and a caution on
+  text that looks like Quran (never auto-diacritized).
+- **MCP server, CLI and app** share one engine and one local database. Generation requested over
+  MCP has per-call and per-day limits, and any project can be hidden from MCP.
+
+## Providers
+
+| Provider         | Key format                                    | Notes                                                    |
+| ---------------- | --------------------------------------------- | -------------------------------------------------------- |
+| Google Gemini    | API key                                       | 30 voices, style prompt                                  |
+| ElevenLabs       | API key                                       | Word timings, voice settings, quota check                |
+| Azure Speech     | `region:key`                                  | 16 Arabic accents, styles (cheerful, gentle…)            |
+| Google Cloud TTS | API key (enable the Cloud Text-to-Speech API) | Chirp 3 HD, Neural2, WaveNet                             |
+| OpenAI           | API key                                       | Style instructions (current models shut down 2027-01-06) |
+| Amazon Polly     | `region:accessKeyId:secretAccessKey`          | Hala, Zayd (Gulf), Zeina                                 |
+| Cartesia         | API key                                       | Sonic 3.x, emotions                                      |
+| Fish Audio       | API key                                       | Your own and public voice models                         |
+| MiniMax          | API key                                       | Speech 2.8, emotions                                     |
+| Voxarium         | none (local)                                  | The offline Voxarium app's local API                     |
+
+Adding a provider is one file: see `packages/core/src/providers/` and `CLAUDE.md`.
 
 ## Run
 
 Needs Node 24+ and pnpm.
 
-```powershell
+```sh
 pnpm install
-pnpm dev                      # desktop app
-pnpm rawi                     # CLI help
+pnpm dev          # desktop app
+pnpm rawi         # CLI help
 ```
 
-Add your keys in the app (Settings → Providers) or with the CLI (the key is read from stdin and saved
-in the Windows Credential Manager). You can add several keys per provider: they are tried from top to
-bottom, and when one runs out of quota, hits a rate limit or stops working, the next one is used
-automatically. A key that hit a limit rests until the provider says it can be used again.
+Add keys in the app (Settings → Providers) or with the CLI. Secrets go to the system keychain
+(Windows Credential Manager, macOS Keychain, libsecret), never to files. Keys are tried from top
+to bottom; a key that hits a quota or stops working rests and the next one is used.
 
-```powershell
-pnpm rawi key add gemini --label "Personal"
-pnpm rawi key add gemini --label "Family"
+```sh
+pnpm rawi key add gemini --label "Team account"
+pnpm rawi key add azure            # paste: westeurope:0123abcd…
 pnpm rawi key list
 pnpm rawi key test gemini
 ```
 
-Environment variables also work and come first: `GEMINI_API_KEY`, and `GEMINI_API_KEYS` with several
-keys separated by commas (same for `ELEVENLABS_API_KEY[S]`).
-
-يمكنك إضافة أكثر من مفتاح لكل مزوّد؛ إذا نفدت حصة مفتاح أو توقف عن العمل يُستخدم التالي تلقائيًا.
+Environment variables also work and come first: `GEMINI_API_KEY`, `ELEVENLABS_API_KEY`,
+`AZURE_SPEECH_KEY`, `GOOGLE_TTS_API_KEY`, `OPENAI_API_KEY`, `POLLY_KEY`, `CARTESIA_API_KEY`,
+`FISH_API_KEY`, `MINIMAX_API_KEY`, and the plural form (`GEMINI_API_KEYS=key1,key2`) for several.
 
 ## Use from Claude (MCP)
 
-```powershell
-claude mcp add --scope user rawi-studio -- node "C:\Users\Ahmed\Documents\Projects\rawi-studio\packages\cli\src\cli.ts" mcp
+The app shows the exact command under Settings → Claude (MCP). It looks like:
+
+```sh
+claude mcp add --scope user rawi-studio -- node "<repo>/packages/cli/src/cli.ts" mcp
 ```
 
-Then ask Claude things like "import web/js/content.js strings into quran-train, generate the
-missing ones and export". Generation over MCP is capped per call and per day (Settings).
+Then ask things like "import `src/i18n/ar.json` into a new project called my-app, voice the
+missing lines with the narrator voice and export with the mobile preset", or use the prompts
+`voice_app_strings` and `voice_game_dialogue`.
 
 ## CLI
 
@@ -58,9 +97,10 @@ rawi key add <provider> [--label x] | key list | key test <provider> [id] | key 
 
 ## Develop
 
-```powershell
-pnpm typecheck; pnpm test; pnpm lint
+```sh
+pnpm typecheck && pnpm test && pnpm lint
 ```
 
-Data (database + takes) lives in `%APPDATA%\RawiStudio`; set `RAWI_DATA_DIR` to use another folder.
+Data (database and takes) lives in `%APPDATA%\RawiStudio` (or the platform's app-data folder);
+set `RAWI_DATA_DIR` to use another folder. `RAWI_KEYSTORE=memory` keeps keys in memory for tests.
 QA screenshots: `RAWI_SHOT=out.png` (and optionally `RAWI_SHOT_JS=…`) captures the window and quits.
