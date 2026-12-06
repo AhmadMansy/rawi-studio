@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { type AppSettings, api } from './api.ts';
 import { useI18n } from './i18n.ts';
+import { LocalAppPanel } from './LocalApp.tsx';
 import { cleanError, Field, useLoad, useToast } from './ui.tsx';
 
 export function SettingsView() {
@@ -224,6 +225,8 @@ function ProviderKeys({ provider: p, onChange }: { provider: ProviderSummary; on
           </>
         )}
       </div>
+
+      {p.local && <LocalAppPanel provider={p.id} local={p.local} />}
 
       {keys && keys.length > 0 && (
         <ol className="key-list">

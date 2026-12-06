@@ -20,6 +20,7 @@ const HELP = `Rawi Studio CLI
   rawi key list [provider]                   keys, today's characters, which are resting
   rawi key test <provider> [key-id]
   rawi key remove <key-id>
+  rawi local [voxarium] [status|start|download]   local engine: check, start, or fetch its installer
   rawi usage
 `;
 
@@ -155,6 +156,27 @@ async function main(argv: string[]) {
         return print(`Removed ${pos[1]}.`);
       }
       throw new Error('rawi key add <provider> | list [provider] | test <provider> [id] | remove <id>');
+    }
+    case 'local': {
+      const SUBS = ['status', 'start', 'download'];
+      const [id = 'voxarium', sub0] = SUBS.includes(pos[0] ?? '') ? ['voxarium', pos[0]] : [pos[0], pos[1]];
+      const l = core.provider(id).local;
+      if (!l) throw new Error(`${id} is not a local app.`);
+      const sub = sub0 ?? 'status';
+      if (sub === 'start') return print(l.launch() ? `Starting ${l.name}…` : `Don't know how to start ${l.name}.`);
+      if (sub === 'download') {
+        const inst = await l.latestInstaller();
+        if (!inst) return print(`No installer for this system yet. Download page: ${l.downloadPage}`);
+        const dir = flag(args, 'dir') ?? path.join(process.env.USERPROFILE ?? process.env.HOME ?? '.', 'Downloads');
+        const file = await core.downloadInstaller(inst, dir, (d, t) =>
+          process.stderr.write(`\r${Math.round((d / (t || 1)) * 100)}%`),
+        );
+        return print(
+          `\n${file}${inst.sha256 ? ' (checksum verified)' : ''}. Run it to install ${l.name} ${inst.version}.`,
+        );
+      }
+      const s = await l.status();
+      return print({ ...s, downloadPage: s.state === 'missing' ? l.downloadPage : undefined });
     }
     case 'usage':
       return print({ today: core.usageToday(), last30Days: core.usageSummary(30) });

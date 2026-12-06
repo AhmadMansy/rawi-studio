@@ -1,3 +1,5 @@
+import type { LocalApp } from './local-app.ts';
+
 export type Capability =
   | 'tts'
   | 'voices'
@@ -93,6 +95,8 @@ export interface Provider {
   keyUrl?: string;
   /** Names accepted by settings.emotion. */
   emotions?: string[];
+  /** For engines that are a separate app on this computer: detect, start, install. */
+  local?: LocalApp;
   listModels(key: string): Promise<ModelInfo[]>;
   listVoices(key: string, search?: string): Promise<VoiceInfo[]>;
   synthesize(key: string, req: SynthRequest): Promise<SynthResult>;

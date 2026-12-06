@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api, type Project, type Voicing } from './api.ts';
 import { useI18n } from './i18n.ts';
+import { LocalAppPanel } from './LocalApp.tsx';
 import { cleanError, Field, play, useLoad, useToast } from './ui.tsx';
 
 type V = Partial<Voicing>;
@@ -117,6 +118,7 @@ export function VoicePicker({ value, onChange, inherit }: { value: V; onChange: 
         </Field>
       </div>
       {prov?.needsKey && !prov.hasKey && <p className="warn">{t('noKey')}</p>}
+      {prov?.local && <LocalAppPanel provider={providerId} local={prov.local} compact />}
       {voiceErr && <p className="warn">{voiceErr}</p>}
       {(voices?.length ?? 0) > 12 && (
         <input

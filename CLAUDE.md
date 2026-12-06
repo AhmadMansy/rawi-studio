@@ -49,6 +49,10 @@ RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
   (`failure`, `googleFailure`, `splitKey`) so errors map to auth / quota / retry-after. Verify model
   IDs and request shapes against the provider's current docs and note the date in the file header;
   do not pin from memory. Add a mocked-fetch test in `packages/core/test/providers.test.ts`.
+- Local engines (separate apps such as Voxarium) set `Provider.local` (`providers/local-app.ts`):
+  `status()` returns ready / starting / apiOff / stopped / missing, `launch()`, and
+  `latestInstaller()` from GitHub releases. Downloads are checked against `SHA256SUMS.txt`, and the
+  app only opens installers it downloaded itself.
 - Export presets live in `EXPORT_PRESETS` (`packages/core/src/types.ts`); the renderer imports them
   from `@rawi/core/types`, which must stay free of Node imports.
 - UI: logical CSS properties only (RTL), every string in both languages.

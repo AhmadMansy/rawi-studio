@@ -37,4 +37,5 @@ export function provider(id: string): Provider {
   return p;
 }
 
+export * from './local-app.ts';
 export * from './types.ts';

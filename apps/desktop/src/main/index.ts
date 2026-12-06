@@ -14,6 +14,14 @@ protocol.registerSchemesAsPrivileged([
 let win: BrowserWindow | null = null;
 const running = new Map<string, AbortController>();
 const previews = new Map<string, string>();
+/** Installers this app downloaded: the only files runInstaller may open. */
+const downloaded = new Set<string>();
+
+const localApp = (provider: string) => {
+  const l = core.provider(provider).local;
+  if (!l) throw new Error(`${provider} is not a local app.`);
+  return l;
+};
 
 /* Everything the renderer may call. Keys can be set or removed but never read back. */
 const api = {
@@ -34,7 +42,30 @@ const api = {
       keyFormat: p.keyFormat,
       keyUrl: p.keyUrl,
       emotions: p.emotions ?? [],
+      local: p.local ? { name: p.local.name, downloadPage: p.local.downloadPage } : null,
     })),
+
+  /* Local engines (Voxarium): detect, start, download. */
+  localStatus: (provider: string) => localApp(provider).status(),
+  localLaunch: (provider: string, show?: boolean) => localApp(provider).launch(show),
+  localInstaller: (provider: string) => localApp(provider).latestInstaller(),
+  localDownload: async (provider: string) => {
+    const inst = await localApp(provider).latestInstaller();
+    if (!inst) return null;
+    const jobId = `download:${provider}`;
+    let lastSent = 0;
+    const file = await core.downloadInstaller(inst, app.getPath('downloads'), (done, total) => {
+      if (Date.now() - lastSent < 200 && done < total) return;
+      lastSent = Date.now();
+      win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: inst.name } });
+    });
+    downloaded.add(file);
+    return { file, version: inst.version, verified: Boolean(inst.sha256) };
+  },
+  runInstaller: (file: string) => {
+    if (!downloaded.has(file)) throw new Error('Only installers downloaded by Rawi Studio can be opened here.');
+    return shell.openPath(file);
+  },
   keyStatus: (provider: string) => core.keyStatus(provider),
   addKey: (provider: string, value: string, label?: string) => {
     core.addKey(provider, value, label);

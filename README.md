@@ -31,18 +31,18 @@ Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar
 
 ## Providers
 
-| Provider         | Key format                                    | Notes                                                    |
-| ---------------- | --------------------------------------------- | -------------------------------------------------------- |
-| Google Gemini    | API key                                       | 30 voices, style prompt                                  |
-| ElevenLabs       | API key                                       | Word timings, voice settings, quota check                |
-| Azure Speech     | `region:key`                                  | 16 Arabic accents, styles (cheerful, gentle…)            |
-| Google Cloud TTS | API key (enable the Cloud Text-to-Speech API) | Chirp 3 HD, Neural2, WaveNet                             |
-| OpenAI           | API key                                       | Style instructions (current models shut down 2027-01-06) |
-| Amazon Polly     | `region:accessKeyId:secretAccessKey`          | Hala, Zayd (Gulf), Zeina                                 |
-| Cartesia         | API key                                       | Sonic 3.x, emotions                                      |
-| Fish Audio       | API key                                       | Your own and public voice models                         |
-| MiniMax          | API key                                       | Speech 2.8, emotions                                     |
-| Voxarium         | none (local)                                  | The offline Voxarium app's local API                     |
+| Provider         | Key format                                    | Notes                                                                                                                                            |
+| ---------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Google Gemini    | API key                                       | 30 voices, style prompt                                                                                                                          |
+| ElevenLabs       | API key                                       | Word timings, voice settings, quota check                                                                                                        |
+| Azure Speech     | `region:key`                                  | 16 Arabic accents, styles (cheerful, gentle…)                                                                                                    |
+| Google Cloud TTS | API key (enable the Cloud Text-to-Speech API) | Chirp 3 HD, Neural2, WaveNet                                                                                                                     |
+| OpenAI           | API key                                       | Style instructions (current models shut down 2027-01-06)                                                                                         |
+| Amazon Polly     | `region:accessKeyId:secretAccessKey`          | Hala, Zayd (Gulf), Zeina                                                                                                                         |
+| Cartesia         | API key                                       | Sonic 3.x, emotions                                                                                                                              |
+| Fish Audio       | API key                                       | Your own and public voice models                                                                                                                 |
+| MiniMax          | API key                                       | Speech 2.8, emotions                                                                                                                             |
+| Voxarium         | none (local)                                  | The offline [Voxarium](https://github.com/AhmadMansy/voxarium) app. Rawi detects it and offers to start it, or to download it when it is missing |
 
 Adding a provider is one file: see `packages/core/src/providers/` and `CLAUDE.md`.
 
@@ -92,6 +92,7 @@ rawi estimate <project> [--keys a,b] [--missing]
 rawi generate <project> [--keys a,b] [--missing] [--force] [--approve]
 rawi export <project> [--dir <folder>]
 rawi voices <provider> [search] | usage | mcp
+rawi local [status|start|download]          Voxarium: check, start, or fetch its installer
 rawi key add <provider> [--label x] | key list | key test <provider> [id] | key remove <id>
 ```
 

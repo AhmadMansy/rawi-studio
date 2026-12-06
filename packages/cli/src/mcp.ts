@@ -101,21 +101,32 @@ export async function runMcp(): Promise<void> {
         'Voice providers, their keys (label, characters today, which are resting after a quota or auth error; never the key itself), capabilities, default model and voice. Keys are tried in order: when one is used up the next is used.',
       inputSchema: {},
     },
-    wrap(() =>
-      core.PROVIDERS.map((p) => ({
-        id: p.id,
-        label: p.label,
-        hasKey: core.hasKey(p.id),
-        keys: core.keyStatus(p.id).map((k) => ({
-          label: k.label,
-          enabled: k.enabled,
-          charsToday: k.charsToday,
-          resting: k.resting.map((r) => ({ model: r.model || 'all', until: new Date(r.until).toISOString() })),
+    wrap(async () =>
+      Promise.all(
+        core.PROVIDERS.map(async (p) => ({
+          id: p.id,
+          label: p.label,
+          hasKey: core.hasKey(p.id),
+          keys: core.keyStatus(p.id).map((k) => ({
+            label: k.label,
+            enabled: k.enabled,
+            charsToday: k.charsToday,
+            resting: k.resting.map((r) => ({ model: r.model || 'all', until: new Date(r.until).toISOString() })),
+          })),
+          capabilities: p.capabilities,
+          defaultModel: p.defaultModel,
+          defaultVoice: p.defaultVoice,
+          // Local engines: ready | apiOff | stopped | missing, and where to get it.
+          ...(p.local
+            ? {
+                local: {
+                  ...(await p.local.status().catch(() => ({ state: 'unknown' }))),
+                  downloadPage: p.local.downloadPage,
+                },
+              }
+            : {}),
         })),
-        capabilities: p.capabilities,
-        defaultModel: p.defaultModel,
-        defaultVoice: p.defaultVoice,
-      })),
+      ),
     ),
   );
 

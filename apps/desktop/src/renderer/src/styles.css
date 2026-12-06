@@ -598,6 +598,18 @@ input[type="range"] {
 .warn-text {
   color: var(--warn-ink);
 }
+.local-app {
+  display: grid;
+  gap: 0.4rem;
+  margin-block: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.local-app.ready {
+  border-color: transparent;
+  padding-block: 0.2rem;
+}
 .key-edit {
   inline-size: 100%;
   margin-block-start: 0.5rem;
