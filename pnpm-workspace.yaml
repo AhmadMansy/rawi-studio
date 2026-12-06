@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+  - apps/*
+allowBuilds:
+  electron: true
+  esbuild: true
+  ffmpeg-static: true
+minimumReleaseAgeExclude:
+  - "@fontsource/amiri-quran@5.3.1"
+  - "@fontsource/ibm-plex-sans-arabic@5.3.1"

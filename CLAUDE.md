@@ -1,0 +1,48 @@
+# Rawi Studio — notes for Claude
+
+Multi-provider voice-over studio (desktop + CLI + MCP). Plan and milestones: `docs/PLAN.md`
+(Arabic: `docs/PLAN.ar.md`). Keep both plan files in sync when scope changes.
+
+## Stack (category P1 + A1)
+
+- Electron 45 + React 19 + Vite 8 (electron-vite 6), TypeScript 7 strict, pnpm 12, Biome, Vitest.
+- **Deviations from the stack guide, on purpose:**
+  - Electron instead of Tauri: the engine needs Node libraries (MCP SDK, ffmpeg, OS keychain, later
+    onnxruntime-node) and the same TS must run in the app, CLI and MCP server.
+  - SQLite via built-in `node:sqlite` instead of Postgres + Drizzle: single-user local app. Works in
+    both Node 24 and Electron 45 without native rebuilds.
+- `@napi-rs/keyring` (N-API, no rebuild) for keys; `ffmpeg-static` for audio.
+
+## Layout
+
+- `packages/core/src` — engine. `engine.ts` (projects, lines, takes, lexicon, generate, export),
+  `providers/` (one adapter per provider + `types.ts`), `importers.ts`, `audio.ts`, `db.ts`
+  (migrations array; append, never edit old ones), `secrets.ts`.
+- `packages/cli/src` — `cli.ts` (commands) and `mcp.ts` (MCP server). Run directly with Node's type
+  stripping: imports use `.ts` extensions and only erasable TS syntax (no enums, no parameter props).
+- `apps/desktop` — `src/main` (IPC API object, `rawi-audio://` protocol), `src/preload`,
+  `src/renderer/src` (React; strings in `i18n.ts`, both `ar` and `en` required for every key).
+
+## Commands
+
+```
+pnpm dev | pnpm build | pnpm typecheck | pnpm test | pnpm lint
+pnpm rawi <cmd>                     # CLI
+RAWI_DATA_DIR=<tmp> ...             # use a throwaway data folder for tests/QA
+RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
+```
+
+## Rules
+
+- Never return or log API keys; MCP tools must not expose them (labels and usage are fine, not even
+  the last 4 characters). Secrets are only in the keychain; `api_keys` holds the list, `key_health`
+  which key rests until when. Always get keys through `activeKeys()` / `synthWithFallback` so key
+  rotation applies. Adapters must set `ProviderError.auth`, `.quota` and `.retryAfterMs` correctly.
+- `RAWI_KEYSTORE=memory` keeps secrets in memory (tests, QA).
+- MCP generation goes through `core.generate({ source: 'mcp' })`, which enforces the per-call and
+  per-day limits and the per-project MCP switch. Keep it that way for any new generating tool.
+- Do not auto-diacritize Quran text. Quran spans must come from verified Uthmani text.
+- Adding a provider: implement `Provider` in `packages/core/src/providers/<id>.ts`, register it in
+  `providers/index.ts`, add its env var in `secrets.ts`. Verify model IDs and request shapes against
+  the provider's current docs; do not pin from memory.
+- UI: logical CSS properties only (RTL), every string in both languages.

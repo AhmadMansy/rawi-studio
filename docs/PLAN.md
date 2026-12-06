@@ -1,0 +1,81 @@
+# Rawi Studio — plan
+
+> العربية: [PLAN.ar.md](PLAN.ar.md)
+
+A desktop studio that turns scripts into voice-over with any provider (Gemini, ElevenLabs, more
+later), keeps every take, fixes Arabic pronunciation, and exports straight into an app. Claude can
+drive all of it over MCP. First users: quran-train and the upcoming kids apps.
+
+## Stack
+
+Category **P1 + A1** → Electron + React + Vite + TypeScript strict, core engine usable without the
+window (CLI + MCP). Local SQLite through Node's built-in `node:sqlite` (WAL, shared by app, CLI and
+MCP). Keys in the OS keychain (`@napi-rs/keyring`). ffmpeg via `ffmpeg-static`.
+
+Why not Tauri (the default)? The engine needs Node libraries (MCP SDK, ffmpeg, keychain, later
+onnxruntime-node for local tashkeel), and running the same TypeScript in the app, CLI and MCP is
+simpler in Electron. Why not Postgres + Drizzle? It is a single-user local app; SQLite file in the
+app-data folder.
+
+## Architecture
+
+```
+packages/core      engine: projects, lines, takes, lexicon, generation, import, export, usage
+packages/core/src/providers   one adapter per provider (Provider interface)
+packages/cli       `rawi` command line + MCP server (stdio)
+apps/desktop       Electron app (Arabic/English, RTL)
+```
+
+The MCP server and CLI use `core` directly, so they work while the app is closed. The app polls a
+revision counter and refreshes when Claude or the CLI changes a project.
+
+## Concepts
+
+- **Project**: one app or audio set. Default voice, cast, export profile.
+- **Line**: key (file name), text, optional tashkeel, character, style, notes, per-line voice.
+  Status: draft → generated → approved (or failed). Editing the text or tashkeel drops the approval.
+- **Take**: one generated (or imported) audio file with provider, model, voice, settings, word timings.
+  Identical requests (same provider, model, voice, style, settings and text) reuse the take: no cost.
+- **Voicing**: project default ← character (cast) ← line override ← one-run override.
+- **Lexicon**: word → replacement (fixed tashkeel or respelling), per project or global, applied
+  before any provider.
+- **Keys**: several per provider, tried in order. Quota or rate limit → that key rests for that model
+  (as long as the provider asks, an hour for daily or credit limits); invalid key → it rests for all
+  models; then the model fallback chain. Rest state is in the database, so the app, CLI and MCP share it.
+- **Export profile**: folder, file pattern, format, bitrate, sample rate, mono, trim silence,
+  loudness (LUFS), approved-only or newest, manifest (JSON with text, duration and timings, or a JS
+  global like quran-train's `voices.js`).
+
+## Milestones
+
+| #      | Scope                                                                                                                                                                                                                                                                                 | Status                                                             |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **M0** | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine) |
+| **M1** | Tashkeel: local ONNX engine(s), LLM tashkeel (Claude/Gemini), cloud APIs, side-by-side diff, per-word picker, word locks; Quran spans from the verified Uthmani text                                                                                                                  | Next                                                               |
+| **M2** | OpenAI, Azure Speech (SSML phonemes), Google Cloud TTS, local Voxarium/Piper; voice library with favorites; voice presets; whole-project provider switch                                                                                                                              |                                                                    |
+| **M3** | QA: transcribe takes back (STT) and flag mismatches, duration/clipping/silence checks, review queue; waveform with words; forced alignment for providers without timestamps                                                                                                           |                                                                    |
+| **M4** | Sound effects, music, voice design and cloning, translate-and-voice (AR↔EN), word splicing between takes, Python sidecar models, packaging (installer, auto-update)                                                                                                                   |                                                                    |
+
+## Quran rule
+
+Quran text is never auto-diacritized. Lines that look Quranic show a caution; M1 adds "Quran spans"
+that take their text from the verified Uthmani source and are flagged for human review. Prefer a
+real reciter's audio (see the `quran-word-audio` skill) over synthetic recitation.
+
+## MCP tools
+
+`list_providers`, `list_models`, `list_voices`, `list_projects`, `create_project`, `update_project`,
+`import_script`, `upsert_lines`, `get_lines`, `delete_lines`, `lexicon`, `estimate`, `generate`,
+`list_takes`, `approve_take`, `import_audio_folder`, `export`, `usage`; prompt `voice_app_strings`.
+
+Guardrails: per-call and per-day character limits for MCP (Settings), projects can be hidden from
+MCP, keys are never returned.
+
+## Provider notes (checked 2026-12-06)
+
+- **Gemini**: 3.8 Flash TTS / Flash-Lite TTS use the Interactions API; the 2.5/3.1 preview models use
+  `generateContent`. The adapter tries the right shape and falls back to the other. 30 prebuilt
+  voices; delivery set by a style prompt. Output 24 kHz mono PCM/WAV.
+- **ElevenLabs**: `eleven_v4` (flagship), `eleven_v4_turbo`, `eleven_v3`, `eleven_multilingual_v2`,
+  `eleven_flash_v2_5` support Arabic. We call `/with-timestamps` to get character timings and turn
+  them into word timings. Models and voices are listed live from the API.

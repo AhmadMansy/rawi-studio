@@ -1,0 +1,14 @@
+{
+  "name": "@rawi/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "rawi": "./src/cli.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@rawi/core": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

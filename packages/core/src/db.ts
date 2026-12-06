@@ -1,0 +1,123 @@
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { dataDir } from './paths.ts';
+
+/*
+ * One SQLite file in WAL mode. The desktop app, the CLI and the MCP server can all
+ * open it at the same time; SQLite serialises the writes.
+ */
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'ar',
+    settings TEXT NOT NULL DEFAULT '{}',
+    mcp_enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE lines (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    tashkeel TEXT,
+    character TEXT,
+    style TEXT,
+    notes TEXT,
+    voice TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    approved_take_id TEXT,
+    sort INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (project_id, key)
+  );
+  CREATE TABLE takes (
+    id TEXT PRIMARY KEY,
+    line_id TEXT NOT NULL REFERENCES lines(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    model TEXT,
+    voice TEXT,
+    settings TEXT NOT NULL DEFAULT '{}',
+    text_used TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    file TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    duration_ms INTEGER,
+    chars INTEGER NOT NULL DEFAULT 0,
+    timings TEXT,
+    source TEXT NOT NULL DEFAULT 'ui',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX takes_line ON takes(line_id);
+  CREATE INDEX takes_hash ON takes(hash);
+  CREATE TABLE lexicon (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    word TEXT NOT NULL,
+    replacement TEXT NOT NULL,
+    note TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    model TEXT,
+    chars INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    project_id TEXT,
+    at INTEGER NOT NULL
+  );
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
+  /* v2: several API keys per provider (secrets stay in the keychain), and which key is resting. */
+  `
+  CREATE TABLE api_keys (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    label TEXT NOT NULL,
+    hint TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE key_health (
+    provider TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    until INTEGER NOT NULL,
+    error TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (provider, key_id, model)
+  );
+  ALTER TABLE usage ADD COLUMN key_id TEXT;
+  `,
+];
+
+let db: DatabaseSync | null = null;
+
+export function openDb(file = path.join(dataDir(), 'rawi.db')): DatabaseSync {
+  if (db) return db;
+  const d = new DatabaseSync(file);
+  d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  const row = d.prepare('PRAGMA user_version').get() as { user_version: number };
+  for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+    d.exec('BEGIN');
+    try {
+      d.exec(MIGRATIONS[v] as string);
+      d.exec(`PRAGMA user_version = ${v + 1}`);
+      d.exec('COMMIT');
+    } catch (e) {
+      d.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  db = d;
+  return d;
+}
+
+export function closeDb(): void {
+  db?.close();
+  db = null;
+}

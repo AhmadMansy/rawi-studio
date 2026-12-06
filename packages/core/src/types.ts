@@ -1,0 +1,86 @@
+import type { AudioFormat } from './audio.ts';
+import type { VoiceSettings, WordTiming } from './providers/types.ts';
+
+/** Who speaks a line and how. Project default ← character (cast) ← per-line override. */
+export interface Voicing {
+  provider: string;
+  model: string;
+  voice: string;
+  style?: string;
+  settings?: VoiceSettings;
+  /** Models to try, in order, when the main one hits its quota. */
+  fallbackModels?: string[];
+}
+
+export interface ExportProfile {
+  /** Target folder, e.g. C:\...\quran-train\web\audio\voice */
+  dir?: string;
+  /** {key} and {ext} are replaced. */
+  pattern: string;
+  format: AudioFormat;
+  bitrateKbps?: number;
+  sampleRate?: number;
+  mono?: boolean;
+  trimSilence?: boolean;
+  loudnessLufs?: number;
+  /** approved: only lines with an approved take. latest: approved, else newest take. */
+  only: 'approved' | 'latest';
+  manifest: 'none' | 'json' | 'js-global';
+  manifestPath?: string;
+  /** For js-global: window.<name> = [keys] (quran-train's voices.js). */
+  manifestGlobal?: string;
+}
+
+export interface ProjectSettings {
+  voicing: Voicing;
+  cast: Record<string, Partial<Voicing>>;
+  export: ExportProfile;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  language: string;
+  settings: ProjectSettings;
+  mcpEnabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type LineStatus = 'draft' | 'generated' | 'approved' | 'failed';
+
+export interface Line {
+  id: string;
+  projectId: string;
+  key: string;
+  text: string;
+  tashkeel: string | null;
+  character: string | null;
+  style: string | null;
+  notes: string | null;
+  voice: Partial<Voicing> | null;
+  status: LineStatus;
+  approvedTakeId: string | null;
+  sort: number;
+  updatedAt: number;
+}
+
+export interface Take {
+  id: string;
+  lineId: string;
+  provider: string;
+  model: string | null;
+  voice: string | null;
+  settings: Record<string, unknown>;
+  textUsed: string;
+  hash: string;
+  file: string;
+  mime: string;
+  durationMs: number | null;
+  chars: number;
+  timings: WordTiming[] | null;
+  source: string;
+  createdAt: number;
+}
+
+export type Source = 'ui' | 'mcp' | 'cli';

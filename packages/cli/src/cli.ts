@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import * as core from '@rawi/core';
+
+const HELP = `Rawi Studio CLI
+
+  rawi mcp                                   run the MCP server on stdio (for Claude)
+  rawi projects                              list projects
+  rawi create <name> [--lang ar]             create a project
+  rawi import <project> <file> [--format csv|tsv|json|yaml|text|srt|markdown]
+  rawi import-audio <project> <dir>          bring existing clips in as takes
+  rawi lines <project> [--status draft,failed]
+  rawi estimate <project> [--keys a,b] [--missing]
+  rawi generate <project> [--keys a,b] [--missing] [--force] [--approve]
+  rawi export <project> [--dir <folder>]
+  rawi voices <provider> [search]
+  rawi key add <provider> [--label name]     add a key, read from stdin (gemini, elevenlabs);
+                                             several keys are tried in order when one is used up
+  rawi key list [provider]                   keys, today's characters, which are resting
+  rawi key test <provider> [key-id]
+  rawi key remove <key-id>
+  rawi usage
+`;
+
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+const has = (args: string[], name: string) => args.includes(`--${name}`);
+const list = (v?: string) =>
+  v
+    ? v
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
+const print = (v: unknown) => console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString('utf8').trim();
+}
+
+async function main(argv: string[]) {
+  const [cmd, ...args] = argv;
+  const pos = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1]?.startsWith('--')));
+  switch (cmd) {
+    case 'mcp': {
+      const { runMcp } = await import('./mcp.ts');
+      return runMcp();
+    }
+    case 'projects':
+      return print(
+        core
+          .listProjects()
+          .map((p) => `${p.name}  (${p.lineCount} lines, ${p.approvedCount} approved)  ${p.id}`)
+          .join('\n') || 'No projects yet.',
+      );
+    case 'create':
+      return print(core.createProject({ name: pos[0] ?? '', language: flag(args, 'lang') }));
+    case 'import': {
+      const [project, file] = pos;
+      if (!project || !file) throw new Error('rawi import <project> <file>');
+      return print(
+        core.importScript(project, fs.readFileSync(file, 'utf8'), {
+          format: flag(args, 'format') as core.ImportFormat | undefined,
+          fileName: path.basename(file),
+        }),
+      );
+    }
+    case 'import-audio':
+      return print(await core.importAudioFolder(pos[0] ?? '', pos[1] ?? ''));
+    case 'lines':
+      return print(
+        core
+          .getLines(pos[0] ?? '', { status: list(flag(args, 'status')) as core.LineStatus[] | undefined })
+          .map((l) => `${l.status.padEnd(9)} ${l.key}\t${l.tashkeel || l.text}`)
+          .join('\n'),
+      );
+    case 'estimate': {
+      const e = core.estimate(pos[0] ?? '', { keys: list(flag(args, 'keys')), onlyMissing: has(args, 'missing') });
+      return print({ toGenerate: e.toGenerate, cached: e.cached, chars: e.chars, byProvider: e.byProvider });
+    }
+    case 'generate': {
+      const { results } = await core.generate(pos[0] ?? '', {
+        keys: list(flag(args, 'keys')),
+        onlyMissing: has(args, 'missing'),
+        force: has(args, 'force'),
+        autoApprove: has(args, 'approve'),
+        source: 'cli',
+        onProgress: (d, t, r) =>
+          process.stderr.write(`[${d}/${t}] ${r.key} ${r.error ? `ERROR ${r.error}` : r.cached ? 'cached' : 'ok'}\n`),
+      });
+      const failed = results.filter((r) => r.error).length;
+      print(`done: ${results.length - failed} ok, ${failed} failed`);
+      if (failed) process.exitCode = 1;
+      return;
+    }
+    case 'export': {
+      const dir = flag(args, 'dir');
+      const r = await core.exportProject(pos[0] ?? '', dir ? { dir } : {});
+      return print({ dir: r.dir, written: r.written.length, skipped: r.skipped.length, manifest: r.manifest });
+    }
+    case 'voices': {
+      const id = pos[0] ?? 'gemini';
+      const v = await core.provider(id).listVoices(core.getKey(id) ?? '', pos[1]);
+      return print(v.map((x) => `${x.id}\t${x.name}\t${x.description ?? ''}`).join('\n'));
+    }
+    case 'key': {
+      const sub = pos[0];
+      if (sub === 'list' || sub === 'status') {
+        const ids = pos[1] ? [pos[1]] : core.PROVIDERS.map((p) => p.id);
+        const out: string[] = [];
+        for (const id of ids) {
+          const keys = core.keyStatus(id);
+          out.push(`${id}: ${keys.length ? `${keys.length} key(s)` : 'no key'}`);
+          for (const k of keys) {
+            const rest = k.resting
+              .map((r) => `resting${r.model ? ` for ${r.model}` : ''} until ${new Date(r.until).toLocaleTimeString()}`)
+              .join(', ');
+            out.push(
+              `  ${k.id}  ${k.label} ${k.hint}${k.enabled ? '' : ' (off)'}  today ${k.charsToday} chars${rest ? `  ${rest}` : ''}`,
+            );
+          }
+        }
+        return print(out.join('\n'));
+      }
+      if ((sub === 'add' || sub === 'set') && pos[1]) {
+        core.provider(pos[1]);
+        if (process.stdin.isTTY)
+          process.stderr.write(`Paste the ${pos[1]} key, then Enter and Ctrl+Z (Windows) / Ctrl+D:\n`);
+        const value = await readStdin();
+        const k = core.addKey(pos[1], value, flag(args, 'label'));
+        return print(`Saved ${k.label} (${k.hint}) as ${k.id} in the system keychain.`);
+      }
+      if (sub === 'test' && pos[1]) {
+        const ids = pos[2] ? [pos[2]] : core.listKeys(pos[1]).map((k) => k.id);
+        for (const id of ids) {
+          const r = await core.testKey(pos[1], id);
+          print(`${id}: ${r.ok ? 'OK' : r.error}`);
+        }
+        return;
+      }
+      if (sub === 'remove' && pos[1]) {
+        core.removeKey(pos[1]);
+        return print(`Removed ${pos[1]}.`);
+      }
+      throw new Error('rawi key add <provider> | list [provider] | test <provider> [id] | remove <id>');
+    }
+    case 'usage':
+      return print({ today: core.usageToday(), last30Days: core.usageSummary(30) });
+    default:
+      return print(HELP);
+  }
+}
+
+main(process.argv.slice(2)).catch((e: unknown) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exit(1);
+});
