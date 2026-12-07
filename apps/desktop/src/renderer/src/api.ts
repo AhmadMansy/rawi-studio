@@ -40,6 +40,7 @@ export type {
   ProjectSummary,
   Take,
   VoiceInfo,
+  VoicePreset,
   Voicing,
 } from '@rawi/core';
 export { EXPORT_PRESETS } from '@rawi/core/types';

@@ -35,7 +35,7 @@ function shared(name: string): core.Project {
 
 const voicingShape = z
   .object({
-    provider: z.string().optional().describe('gemini | elevenlabs'),
+    provider: z.string().optional().describe('Provider id from list_providers, e.g. gemini, elevenlabs, azure'),
     model: z.string().optional(),
     voice: z.string().optional().describe('Gemini: prebuilt name like Leda. ElevenLabs: voice_id.'),
     style: z.string().optional().describe('Delivery direction, e.g. "warmly and gently, for young children"'),
@@ -48,6 +48,7 @@ const voicingShape = z
         speakerBoost: z.boolean().optional(),
         seed: z.number().int().optional(),
         languageCode: z.string().optional(),
+        emotion: z.string().optional().describe("A named style from the provider's emotions"),
       })
       .optional(),
     fallbackModels: z.array(z.string()).optional(),
@@ -293,23 +294,97 @@ export async function runMcp(): Promise<void> {
     'lexicon',
     {
       description:
-        'Pronunciation lexicon: a word is replaced (whole words only) before it is sent to any provider, e.g. a fixed tashkeel or a phonetic respelling. Omit project for a global entry. With no word, lists the entries.',
+        'Pronunciation lexicon: a word is replaced (whole words only) before it is sent to a provider, e.g. a fixed tashkeel or a phonetic respelling. An entry may also (or only) give IPA: providers that support it (Azure) then say the word exactly from the IPA instead of the replacement. Omit project for a global entry. With no word, lists the entries.',
       inputSchema: {
         project: z.string().optional(),
         word: z.string().optional(),
         replacement: z.string().optional(),
+        phoneme: z
+          .string()
+          .optional()
+          .describe('IPA, e.g. raːwiː (Azure: IPA is documented for ar-EG and ar-SA voices)'),
         note: z.string().optional(),
         remove_id: z.string().optional(),
       },
     },
-    wrap(({ project, word, replacement, note, remove_id }) => {
+    wrap(({ project, word, replacement, phoneme, note, remove_id }) => {
       const pid = project ? shared(project).id : undefined;
       if (remove_id) core.deleteLexiconEntry(remove_id);
-      if (word) {
-        if (replacement === undefined) throw new Error('Give a replacement for the word.');
-        core.addLexiconEntry({ projectId: pid ?? null, word, replacement, note });
-      }
+      if (word) core.addLexiconEntry({ projectId: pid ?? null, word, replacement, phoneme, note });
       return core.listLexicon(pid);
+    }),
+  );
+
+  /* ------------------------------------------------------------ voice library */
+
+  server.registerTool(
+    'voice_library',
+    {
+      description:
+        'Saved voices across providers (each with model, style and settings, so also presets). action: list (filter by provider or tag), save (name + voicing; saving an existing name updates it), delete, apply (copy a saved voice into a project: to=default, to=character with character, or to=lines with keys). Applying changes no audio by itself; generate afterwards.',
+      inputSchema: {
+        action: z.enum(['list', 'save', 'delete', 'apply']),
+        name: z.string().optional().describe('Saved voice name or id'),
+        voicing: voicingShape.optional().describe('For save: provider and voice are required'),
+        notes: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        provider: z.string().optional().describe('For list'),
+        tag: z.string().optional().describe('For list'),
+        project: projectArg.optional(),
+        to: z.enum(['default', 'character', 'lines']).optional(),
+        character: z.string().optional(),
+        keys: z.array(z.string()).optional(),
+      },
+    },
+    wrap(({ action, name, voicing, notes, tags, provider, tag, project, to, character, keys }) => {
+      if (action === 'list') return core.listPresets({ provider, tag });
+      if (!name) throw new Error('Give the saved voice name.');
+      if (action === 'save') return core.savePreset({ name, voicing: voicing as core.Voicing, notes, tags });
+      if (action === 'delete') {
+        core.deletePreset(name);
+        return core.listPresets();
+      }
+      if (!project || !to) throw new Error('apply needs project and to.');
+      const target: core.PresetTarget =
+        to === 'character' ? { to, name: character ?? '' } : to === 'lines' ? { to, keys: keys ?? [] } : { to };
+      return core.applyPreset(shared(project).id, name, target).settings;
+    }),
+  );
+
+  server.registerTool(
+    'switch_provider',
+    {
+      description:
+        'Move a whole project to another provider: the default voice, characters and line overrides that name a voice elsewhere. Without apply, returns the plan: each place (id, current voice, suggested voice matched by gender and the project language), the voices available, and settings the new provider cannot use (they are dropped). With apply=true, applies it; voices maps place ids to chosen voices (others get the suggestion). Existing takes are kept; generate again to hear the new voices.',
+      inputSchema: {
+        project: projectArg,
+        provider: z.string(),
+        model: z.string().optional(),
+        voices: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('Place id ("default", "cast:Fox", "line:key") → voice id'),
+        apply: z.boolean().optional(),
+      },
+    },
+    wrap(async ({ project, provider, model, voices, apply }) => {
+      const id = shared(project).id;
+      if (!apply) {
+        const plan = await core.planProviderSwitch(id, { provider, model });
+        return {
+          ...plan,
+          voices: plan.voices
+            .slice(0, 60)
+            .map((v) => ({ id: v.id, name: v.name, gender: v.gender, language: v.language })),
+        };
+      }
+      const r = await core.applyProviderSwitch(id, { provider, model, voices });
+      return {
+        changed: r.changed,
+        dropped: r.dropped,
+        voicing: r.project.settings.voicing,
+        cast: r.project.settings.cast,
+      };
     }),
   );
 
@@ -572,7 +647,7 @@ export async function runMcp(): Promise<void> {
           role: 'user',
           content: {
             type: 'text',
-            text: `Using the rawi-studio tools: import ${file} into the project "${project}" (import_script), mark Quran passages with quran_spans (suggest, then set the ones that are right), diacritize the Arabic lines that lack tashkeel with the tashkeel tool (apply=true) and spot-check a few with get_tashkeel, run estimate, then generate only missing lines, and export. Report what changed.`,
+            text: `Using the rawi-studio tools: import ${file} into the project "${project}" (import_script), pick voices (voice_library list/apply, or switch_provider to move the project to another provider), mark Quran passages with quran_spans (suggest, then set the ones that are right), diacritize the Arabic lines that lack tashkeel with the tashkeel tool (apply=true) and spot-check a few with get_tashkeel, run estimate, then generate only missing lines, and export. Report what changed.`,
           },
         },
       ],

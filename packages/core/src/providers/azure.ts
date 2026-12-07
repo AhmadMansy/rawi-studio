@@ -1,9 +1,11 @@
 import { failure, getJson, splitKey, TIMEOUT_MS, xmlEscape } from './http.ts';
-import type { Provider, SynthResult, VoiceInfo } from './types.ts';
+import type { Phoneme, Provider, SynthResult, VoiceInfo } from './types.ts';
 
 /* Azure AI Speech over REST. Checked 2026-12-06. The key is stored as "region:key"
  * because the endpoint depends on the resource's region. Arabic: 16 locales, e.g.
- * ar-EG-SalmaNeural / ar-EG-ShakirNeural, ar-SA-ZariyahNeural / ar-SA-HamedNeural. */
+ * ar-EG-SalmaNeural / ar-EG-ShakirNeural, ar-SA-ZariyahNeural / ar-SA-HamedNeural.
+ * Lexicon IPA becomes <phoneme alphabet="ipa" ph="…">word</phoneme> (docs checked 2026-12-07: the
+ * phonetic-set page lists IPA for ar-EG and ar-SA; a phone the locale lacks is an HTTP 400). */
 
 /* mstts:express-as styles. A voice ignores a style it does not have (see its StyleList). */
 const STYLES = [
@@ -33,10 +35,28 @@ const parse = (key: string) => {
   return { region, secret };
 };
 
-/** SSML for one line: voice, optional style and speaking rate. */
-export function azureSsml(text: string, voice: string, opts: { style?: string; speed?: number } = {}): string {
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Wrap whole-word matches in <phoneme>, in one pass so a tag is never matched again. */
+function withPhonemes(escaped: string, phonemes: Phoneme[]): string {
+  const byWord = new Map(phonemes.filter((p) => p.word && p.ipa).map((p) => [xmlEscape(p.word), p.ipa]));
+  if (!byWord.size) return escaped;
+  const alt = [...byWord.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRe)
+    .join('|');
+  const re = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${alt})(?![\\p{L}\\p{M}\\p{N}])`, 'gu');
+  return escaped.replace(re, (w) => `<phoneme alphabet="ipa" ph="${xmlEscape(byWord.get(w) ?? '')}">${w}</phoneme>`);
+}
+
+/** SSML for one line: voice, optional style, speaking rate and IPA for lexicon words. */
+export function azureSsml(
+  text: string,
+  voice: string,
+  opts: { style?: string; speed?: number; phonemes?: Phoneme[] } = {},
+): string {
   const lang = voice.split('-').slice(0, 2).join('-') || 'ar-EG';
-  let inner = xmlEscape(text);
+  let inner = withPhonemes(xmlEscape(text), opts.phonemes ?? []);
   if (opts.speed && opts.speed !== 1)
     inner = `<prosody rate="${Math.min(2, Math.max(0.5, opts.speed))}">${inner}</prosody>`;
   if (opts.style) inner = `<mstts:express-as style="${xmlEscape(opts.style)}">${inner}</mstts:express-as>`;
@@ -57,7 +77,7 @@ type AzureVoice = {
 export const azure: Provider = {
   id: 'azure',
   label: 'Azure Speech (Microsoft)',
-  capabilities: ['tts', 'voices', 'speed', 'emotion'],
+  capabilities: ['tts', 'voices', 'speed', 'emotion', 'phonemes'],
   defaultModel: 'neural',
   defaultVoice: 'ar-EG-SalmaNeural',
   keyFormat: 'region:key   (eastus:0123abcd…)',
@@ -103,7 +123,11 @@ export const azure: Provider = {
         'X-Microsoft-OutputFormat': 'audio-24khz-96kbitrate-mono-mp3',
         'User-Agent': 'rawi-studio',
       },
-      body: azureSsml(req.text, req.voice, { style: req.settings?.emotion, speed: req.settings?.speed }),
+      body: azureSsml(req.text, req.voice, {
+        style: req.settings?.emotion,
+        speed: req.settings?.speed,
+        phonemes: req.phonemes,
+      }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok)

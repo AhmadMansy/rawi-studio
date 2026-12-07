@@ -9,14 +9,22 @@ export function LexiconTab({ project }: { project: Project }) {
   const [entries, reload] = useLoad(() => api.listLexicon(project.id), [project.id]);
   const [word, setWord] = useState('');
   const [replacement, setReplacement] = useState('');
+  const [ipa, setIpa] = useState('');
   const [note, setNote] = useState('');
   const [global, setGlobal] = useState(false);
 
   const add = async () => {
     try {
-      await api.addLexiconEntry({ projectId: global ? null : project.id, word, replacement, note: note || undefined });
+      await api.addLexiconEntry({
+        projectId: global ? null : project.id,
+        word,
+        replacement: replacement || undefined,
+        phoneme: ipa || undefined,
+        note: note || undefined,
+      });
       setWord('');
       setReplacement('');
+      setIpa('');
       setNote('');
       reload();
     } catch (e) {
@@ -28,7 +36,7 @@ export function LexiconTab({ project }: { project: Project }) {
     <div className="tab-body">
       <section className="card">
         <p className="muted">{t('lexiconHint')}</p>
-        <div className="grid4">
+        <div className="grid4 lexicon-form">
           <Field label={t('word')}>
             <input dir="auto" className="arabic-big" value={word} onChange={(e) => setWord(e.target.value)} />
           </Field>
@@ -40,6 +48,15 @@ export function LexiconTab({ project }: { project: Project }) {
               onChange={(e) => setReplacement(e.target.value)}
             />
           </Field>
+          <Field label={t('ipa')} hint={t('ipaHint')}>
+            <input
+              dir="ltr"
+              className="mono"
+              value={ipa}
+              placeholder="raːwiː"
+              onChange={(e) => setIpa(e.target.value)}
+            />
+          </Field>
           <Field label={t('note')}>
             <input value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
@@ -49,7 +66,12 @@ export function LexiconTab({ project }: { project: Project }) {
                 <option value="p">{t('thisProject')}</option>
                 <option value="g">{t('global')}</option>
               </select>
-              <button type="button" className="primary" disabled={!word.trim() || !replacement.trim()} onClick={add}>
+              <button
+                type="button"
+                className="primary"
+                disabled={!word.trim() || (!replacement.trim() && !ipa.trim())}
+                onClick={add}
+              >
                 {t('add')}
               </button>
             </div>
@@ -64,7 +86,10 @@ export function LexiconTab({ project }: { project: Project }) {
                 </td>
                 <td>→</td>
                 <td dir="auto" className="arabic-big">
-                  {e.replacement}
+                  {e.replacement || <span className="muted small">{t('keepsWord')}</span>}
+                </td>
+                <td dir="ltr" className="mono small">
+                  {e.phoneme ? `/${e.phoneme}/` : ''}
                 </td>
                 <td className="muted">{e.note}</td>
                 <td className="muted small">{e.projectId ? t('thisProject') : t('global')}</td>

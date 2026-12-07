@@ -3,6 +3,7 @@ export * from './audio.ts';
 export { closeDb, openDb } from './db.ts';
 export * from './engine.ts';
 export * from './importers.ts';
+export * from './library.ts';
 export { dataDir } from './paths.ts';
 export * from './providers/index.ts';
 export * from './quran.ts';

@@ -23,6 +23,15 @@ const HELP = `Rawi Studio CLI
   rawi quran set <project> <key> <from> <to> <ref>   e.g. ... greeting 2 7 1:2-3
   rawi quran text <ref>                      verified text of 2:255, 2:255-257 or 2:255:3-7
   rawi voices <provider> [search]
+  rawi library [--provider id] [--tag t]     saved voices (they work as presets too)
+  rawi library save <name> --provider id --voice v [--model m] [--style "…"] [--tags a,b] [--notes "…"]
+  rawi library apply <name> <project> [--character Fox | --keys a,b]   (default: the project voice)
+  rawi library delete <name>
+  rawi switch-provider <project> <provider> [--model m] [--voice place=id …] [--apply]
+                                             move a whole project; without --apply, shows the plan
+  rawi lexicon [project]                     list entries (project + global)
+  rawi lexicon add <word> [--replace "…"] [--ipa raːwiː] [--project p] [--note "…"]
+  rawi lexicon remove <id>
   rawi key add <provider> [--label name]     add a key, read from stdin;
                                              several keys are tried in order when one is used up
   rawi key list [provider]                   keys, today's characters, which are resting
@@ -44,6 +53,12 @@ const list = (v?: string) =>
         .map((s) => s.trim())
         .filter(Boolean)
     : undefined;
+const dropText = (d: Record<string, string[]>) =>
+  Object.keys(d).length
+    ? `\nDropped (not supported by the new provider):\n${Object.entries(d)
+        .map(([k, v]) => `  ${k}: ${v.join(', ')}`)
+        .join('\n')}`
+    : '';
 const print = (v: unknown) => console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
 async function readStdin(): Promise<string> {
@@ -169,6 +184,112 @@ async function main(argv: string[]) {
         return print(core.byKey.quran(a, b, { from: Number(c), to: Number(d), ref: e }).tashkeel);
       }
       throw new Error('rawi quran download | suggest | set | text');
+    }
+    case 'library': {
+      const [sub, a, b] = pos;
+      if (!sub || sub === 'list') {
+        const all = core.listPresets({ provider: flag(args, 'provider'), tag: flag(args, 'tag') });
+        return print(
+          all
+            .map(
+              (p) =>
+                `${p.name}\t${p.voicing.provider}/${p.voicing.voice}${p.voicing.model ? ` (${p.voicing.model})` : ''}${p.tags.length ? `  [${p.tags.join(', ')}]` : ''}${p.notes ? `  ${p.notes}` : ''}`,
+            )
+            .join('\n') || 'No saved voices yet.',
+        );
+      }
+      if (sub === 'save') {
+        const style = flag(args, 'style');
+        const p = core.savePreset({
+          name: a ?? '',
+          voicing: {
+            provider: flag(args, 'provider') ?? '',
+            model: flag(args, 'model') ?? '',
+            voice: flag(args, 'voice') ?? '',
+            ...(style ? { style } : {}),
+          },
+          tags: list(flag(args, 'tags')),
+          notes: flag(args, 'notes'),
+        });
+        return print(`Saved "${p.name}".`);
+      }
+      if (sub === 'apply') {
+        const ch = flag(args, 'character');
+        const keys = list(flag(args, 'keys'));
+        const target: core.PresetTarget = ch
+          ? { to: 'character', name: ch }
+          : keys
+            ? { to: 'lines', keys }
+            : { to: 'default' };
+        core.applyPreset(b ?? '', a ?? '', target);
+        return print(
+          `Applied "${a}" to ${ch ? `character ${ch}` : keys ? `${keys.length} line(s)` : 'the project voice'}.`,
+        );
+      }
+      if (sub === 'delete') {
+        core.deletePreset(a ?? '');
+        return print(`Deleted "${a}".`);
+      }
+      throw new Error('rawi library [list] | save | apply | delete');
+    }
+    case 'switch-provider': {
+      const [project, prov] = pos;
+      if (!project || !prov) throw new Error('rawi switch-provider <project> <provider> [--apply]');
+      const voices: Record<string, string> = {};
+      args.forEach((x, i) => {
+        if (x !== '--voice') return;
+        const [place, id] = (args[i + 1] ?? '').split('=');
+        if (place && id) voices[place] = id;
+      });
+      const opts = { provider: prov, model: flag(args, 'model'), voices };
+      if (has(args, 'apply')) {
+        const r = await core.applyProviderSwitch(project, opts);
+        return print(`Switched ${r.changed} place(s). Generate again to hear the new voices.${dropText(r.dropped)}`);
+      }
+      const plan = await core.planProviderSwitch(project, opts);
+      const rows = plan.places.map(
+        (p) =>
+          `${p.id.padEnd(22)} ${p.from.provider}/${p.from.voice}${p.gender ? ` (${p.gender})` : ''}  →  ${voices[p.id] ?? p.voice}`,
+      );
+      return print(
+        [
+          `${plan.provider} · ${plan.model}`,
+          ...(rows.length ? rows : ['Nothing to switch: the project already uses this provider.']),
+          ...plan.warnings.map((w) => `! ${w.message}`),
+          dropText(plan.dropped),
+          rows.length ? '\nChange a voice with --voice <place>=<id>; add --apply to switch.' : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      );
+    }
+    case 'lexicon': {
+      const [sub, a] = pos;
+      if (sub === 'add') {
+        const project = flag(args, 'project');
+        core.addLexiconEntry({
+          projectId: project ? core.getProject(project).id : null,
+          word: a ?? '',
+          replacement: flag(args, 'replace'),
+          phoneme: flag(args, 'ipa'),
+          note: flag(args, 'note'),
+        });
+        return print('Added.');
+      }
+      if (sub === 'remove') {
+        core.deleteLexiconEntry(a ?? '');
+        return print('Removed.');
+      }
+      const pid = sub ? core.getProject(sub).id : undefined;
+      return print(
+        core
+          .listLexicon(pid)
+          .map(
+            (e) =>
+              `${e.id}  ${e.word}${e.replacement ? ` → ${e.replacement}` : ''}${e.phoneme ? `  /${e.phoneme}/` : ''}${e.projectId ? '' : '  (global)'}${e.note ? `  ${e.note}` : ''}`,
+          )
+          .join('\n') || 'No lexicon entries.',
+      );
     }
     case 'voices': {
       const id = pos[0] ?? 'gemini';

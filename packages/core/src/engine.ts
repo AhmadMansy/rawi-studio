@@ -376,7 +376,10 @@ export interface LexiconEntry {
   id: string;
   projectId: string | null;
   word: string;
+  /** Text sent instead of the word; empty keeps the word (for an entry that only has IPA). */
   replacement: string;
+  /** Exact pronunciation in IPA, used by providers that support it (Azure) instead of the replacement. */
+  phoneme: string | null;
   note: string | null;
 }
 
@@ -390,6 +393,7 @@ export function listLexicon(projectId?: string): LexiconEntry[] {
     projectId: (r.project_id as string | null) ?? null,
     word: r.word as string,
     replacement: r.replacement as string,
+    phoneme: (r.phoneme as string | null) ?? null,
     note: (r.note as string | null) ?? null,
   }));
 }
@@ -397,13 +401,18 @@ export function listLexicon(projectId?: string): LexiconEntry[] {
 export function addLexiconEntry(e: {
   projectId?: string | null;
   word: string;
-  replacement: string;
+  replacement?: string;
+  phoneme?: string;
   note?: string;
 }): void {
   if (!e.word.trim()) throw new Error('The word is empty.');
+  const phoneme = e.phoneme?.trim().replace(/^\/|\/$|^\[|\]$/g, '') || null;
+  if (!e.replacement?.trim() && !phoneme) throw new Error('Give a replacement, an IPA pronunciation, or both.');
   db()
-    .prepare('INSERT INTO lexicon(id, project_id, word, replacement, note, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(uid(), e.projectId ?? null, e.word.trim(), e.replacement, e.note ?? null, now());
+    .prepare(
+      'INSERT INTO lexicon(id, project_id, word, replacement, phoneme, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run(uid(), e.projectId ?? null, e.word.trim(), e.replacement?.trim() ?? '', phoneme, e.note ?? null, now());
 }
 
 export function deleteLexiconEntry(id: string): void {
@@ -411,15 +420,33 @@ export function deleteLexiconEntry(id: string): void {
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wholeWord = (w: string) => new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escapeRe(w)}(?![\\p{L}\\p{M}\\p{N}])`, 'gu');
 
-/** Whole-word replacement; letters, diacritics and digits all count as word characters. */
-export function applyLexicon(text: string, projectId: string): string {
+/**
+ * Whole-word lexicon; letters, diacritics and digits all count as word characters. With
+ * `phonemes`, a word that has IPA stays as written and is returned with its IPA instead of being
+ * replaced (the provider pronounces it exactly).
+ */
+export function lexiconFor(
+  text: string,
+  projectId: string,
+  phonemes = false,
+): { text: string; phonemes: { word: string; ipa: string }[] } {
   let out = text;
+  const used: { word: string; ipa: string }[] = [];
   for (const e of listLexicon(projectId)) {
-    const re = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escapeRe(e.word)}(?![\\p{L}\\p{M}\\p{N}])`, 'gu');
-    out = out.replace(re, e.replacement);
+    const re = wholeWord(e.word);
+    if (phonemes && e.phoneme) {
+      if (re.test(out)) used.push({ word: e.word, ipa: e.phoneme });
+      continue;
+    }
+    if (e.replacement) out = out.replace(re, () => e.replacement);
   }
-  return out;
+  return { text: out, phonemes: used };
+}
+
+export function applyLexicon(text: string, projectId: string): string {
+  return lexiconFor(text, projectId).text;
 }
 
 /* --------------------------------------------------------------------- takes */
@@ -514,10 +541,35 @@ export function spokenText(project: Project, line: Line): string {
   return applyLexicon((line.tashkeel || line.text).trim(), project.id);
 }
 
-const hashOf = (v: Voicing, text: string) =>
+type Phonemes = { word: string; ipa: string }[];
+
+/** What is sent for a line with this voice: IPA for providers that take it, else replacements. */
+function spoken(projectId: string, text: string, v: Voicing): { text: string; phonemes: Phonemes } {
+  const takesIpa = (() => {
+    try {
+      return provider(v.provider).capabilities.includes('phonemes');
+    } catch {
+      return false;
+    }
+  })();
+  return lexiconFor(text.trim(), projectId, takesIpa);
+}
+
+const hashOf = (v: Voicing, text: string, phonemes: Phonemes = []) =>
   crypto
     .createHash('sha256')
-    .update(JSON.stringify([v.provider, v.model, v.voice, v.style ?? '', v.settings ?? {}, text]))
+    .update(
+      JSON.stringify([
+        v.provider,
+        v.model,
+        v.voice,
+        v.style ?? '',
+        v.settings ?? {},
+        text,
+        // Only part of the hash when used, so takes made before IPA existed stay cached.
+        ...(phonemes.length ? [phonemes] : []),
+      ]),
+    )
     .digest('hex')
     .slice(0, 24);
 
@@ -526,6 +578,8 @@ export interface PlanItem {
   lineId: string;
   text: string;
   voicing: Voicing;
+  /** Lexicon words said from IPA (providers with the 'phonemes' capability). */
+  phonemes?: Phonemes;
   hash: string;
   cachedTakeId: string | null;
   chars: number;
@@ -565,8 +619,8 @@ export function estimate(projectId: string, opts: SelectOptions = {}): Estimate 
   const pricing = getAppSettings().pricing;
   const items: PlanItem[] = selectLines(p.id, opts.keys, opts.onlyMissing).map((line) => {
     const voicing = resolveVoicing(p, line, opts.override);
-    const text = spokenText(p, line);
-    const hash = hashOf(voicing, text);
+    const { text, phonemes } = spoken(p.id, line.tashkeel || line.text, voicing);
+    const hash = hashOf(voicing, text, phonemes);
     const cached = opts.force
       ? undefined
       : (db()
@@ -577,6 +631,7 @@ export function estimate(projectId: string, opts: SelectOptions = {}): Estimate 
       lineId: line.id,
       text,
       voicing,
+      ...(phonemes.length ? { phonemes } : {}),
       hash,
       cachedTakeId: (cached?.id as string | undefined) ?? null,
       chars: text.length,
@@ -652,7 +707,7 @@ export function classifyFailure(e: unknown): Failure {
  * A key that is out of quota rests for that model; an invalid key rests for all models.
  * A request error (bad text, bad voice) is the same for every key, so it stops at once.
  */
-async function synthWithFallback(v: Voicing, text: string) {
+async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes) {
   const prov = provider(v.provider);
   const keys = activeKeys(prov.id);
   if (!keys.length) throw new Error(`No API key for ${prov.label}. Add one in Settings → Providers.`);
@@ -676,6 +731,7 @@ async function synthWithFallback(v: Voicing, text: string) {
               voice: v.voice,
               style: v.style || undefined,
               settings: v.settings,
+              ...(phonemes?.length ? { phonemes } : {}),
             });
             lastModelThatWorked.set(`${v.provider}:${v.model}`, model);
             return { ...r, keyId: k.id };
@@ -819,7 +875,7 @@ export async function generate(
 }
 
 async function generateOne(p: Project, it: PlanItem, source: Source): Promise<GenerateResult> {
-  const r = await synthWithFallback(it.voicing, it.text);
+  const r = await synthWithFallback(it.voicing, it.text, it.phonemes);
   const id = uid();
   const file = path.join(takesDir(p.id), `${id}.${r.ext}`);
   fs.writeFileSync(file, r.audio);
@@ -858,12 +914,31 @@ async function generateOne(p: Project, it: PlanItem, source: Source): Promise<Ge
   return { key: it.key, takeId: id, model: r.model, durationMs: dur };
 }
 
-/** One-off sample of a voice; not stored in any project. */
-export async function previewVoice(v: Voicing, text: string): Promise<{ file: string; mime: string }> {
-  const r = await synthWithFallback(v, text);
-  const file = path.join(takesDir('_previews'), `${hashOf(v, text)}.${r.ext}`);
+/**
+ * One-off sample of a voice; not stored in any project. The same voice and text are only paid for
+ * once: the file is kept and reused. With a project, its lexicon applies.
+ */
+export async function previewVoice(
+  v: Voicing,
+  text: string,
+  projectId?: string,
+): Promise<{ file: string; mime: string; cached: boolean }> {
+  const s = projectId ? spoken(getProject(projectId).id, text, v) : { text: text.trim(), phonemes: [] };
+  const base = path.join(takesDir('_previews'), hashOf(v, s.text, s.phonemes));
+  for (const [ext, mime] of [
+    ['mp3', 'audio/mpeg'],
+    ['wav', 'audio/wav'],
+    ['ogg', 'audio/ogg'],
+    ['m4a', 'audio/mp4'],
+  ] as const)
+    if (fs.existsSync(`${base}.${ext}`)) return { file: `${base}.${ext}`, mime, cached: true };
+  const r = await synthWithFallback(v, s.text, s.phonemes);
+  const file = `${base}.${r.ext}`;
   fs.writeFileSync(file, r.audio);
-  return { file, mime: r.mime };
+  db()
+    .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(v.provider, r.model, r.chars, 'ui', projectId ?? null, r.keyId, now());
+  return { file, mime: r.mime, cached: false };
 }
 
 /* -------------------------------------------------------------- import audio */

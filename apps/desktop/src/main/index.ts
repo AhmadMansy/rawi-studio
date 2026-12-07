@@ -137,8 +137,9 @@ const api = {
       });
   },
   providerUsage: (provider: string, keyId?: string) => core.keyUsage(provider, keyId),
-  previewVoice: async (v: core.Voicing, text: string) => {
-    const r = await core.previewVoice(v, text);
+  /** Plays a sample; the same voice and text are synthesized once, then reused. */
+  previewVoice: async (v: core.Voicing, text: string, projectId?: string) => {
+    const r = await core.previewVoice(v, text, projectId);
     const name = path.basename(r.file);
     previews.set(name, r.file);
     return `rawi-audio://preview/${encodeURIComponent(name)}`;
@@ -172,8 +173,22 @@ const api = {
   deleteTake: (takeId: string) => core.deleteTake(takeId),
 
   listLexicon: (id?: string) => core.listLexicon(id),
-  addLexiconEntry: (e: { projectId?: string | null; word: string; replacement: string; note?: string }) =>
-    core.addLexiconEntry(e),
+  addLexiconEntry: (e: {
+    projectId?: string | null;
+    word: string;
+    replacement?: string;
+    phoneme?: string;
+    note?: string;
+  }) => core.addLexiconEntry(e),
+  listPresets: () => core.listPresets(),
+  savePreset: (p: { id?: string; name: string; voicing: core.Voicing; notes?: string | null; tags?: string[] }) =>
+    core.savePreset(p),
+  deletePreset: (id: string) => core.deletePreset(id),
+  applyPreset: (projectId: string, id: string, target: core.PresetTarget) => core.applyPreset(projectId, id, target),
+  planProviderSwitch: (projectId: string, to: { provider: string; model?: string }) =>
+    core.planProviderSwitch(projectId, to),
+  applyProviderSwitch: (projectId: string, to: { provider: string; model?: string; voices?: Record<string, string> }) =>
+    core.applyProviderSwitch(projectId, to),
   deleteLexiconEntry: (id: string) => core.deleteLexiconEntry(id),
 
   estimate: (id: string, o: core.SelectOptions) => {

@@ -107,6 +107,19 @@ const MIGRATIONS: string[] = [
     UNIQUE (line_id, engine)
   );
   `,
+  /* v4: voice library (saved voices, also used as presets) and IPA pronunciations in the lexicon. */
+  `
+  CREATE TABLE voice_presets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    voicing TEXT NOT NULL,
+    notes TEXT,
+    tags TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  ALTER TABLE lexicon ADD COLUMN phoneme TEXT;
+  `,
 ];
 
 let db: DatabaseSync | null = null;

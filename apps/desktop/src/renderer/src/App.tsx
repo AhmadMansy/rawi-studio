@@ -4,6 +4,7 @@ import { ExportTab, ProjectTab } from './ExportTab.tsx';
 import { ImportTab } from './ImportTab.tsx';
 import { I18n, type Lang, makeT, useI18n } from './i18n.ts';
 import { LexiconTab } from './LexiconTab.tsx';
+import { LibraryView } from './LibraryView.tsx';
 import { ScriptTab } from './ScriptTab.tsx';
 import { SettingsView } from './SettingsView.tsx';
 import { TashkeelTab } from './TashkeelTab.tsx';
@@ -43,7 +44,9 @@ function Shell() {
   const { t, lang, setLang } = useI18n();
   const toast = useToast();
   const [projects, reloadProjects] = useLoad(() => api.listProjects(), []);
-  const [view, setView] = useState<{ kind: 'project'; id: string } | { kind: 'settings' } | null>(null);
+  const [view, setView] = useState<{ kind: 'project'; id: string } | { kind: 'settings' } | { kind: 'library' } | null>(
+    null,
+  );
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
 
@@ -105,6 +108,17 @@ function Shell() {
         </ul>
         {projects && !projects.length && <p className="muted small pad">{t('noProjects')}</p>}
         <span className="grow" />
+        <ul className="project-list side-links">
+          <li>
+            <button
+              type="button"
+              className={view?.kind === 'library' ? 'on' : ''}
+              onClick={() => setView({ kind: 'library' })}
+            >
+              <span aria-hidden>🎙</span> <span className="grow">{t('library')}</span>
+            </button>
+          </li>
+        </ul>
         <div className="side-foot">
           <button
             type="button"
@@ -120,6 +134,7 @@ function Shell() {
       </nav>
       <main className="main">
         {view?.kind === 'settings' && <SettingsView />}
+        {view?.kind === 'library' && <LibraryView />}
         {view?.kind === 'project' && (
           <ProjectView
             key={view.id}

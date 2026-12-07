@@ -332,7 +332,9 @@ function LineEditor({
         />
         {t('overrideVoice')}
       </label>
-      {showVoice && <VoicePicker value={voice} inherit={project.settings.voicing} onChange={setVoice} />}
+      {showVoice && (
+        <VoicePicker value={voice} inherit={project.settings.voicing} projectId={project.id} onChange={setVoice} />
+      )}
       <div className="row end">
         <button type="button" disabled={!dirty} onClick={save}>
           {t('save')}

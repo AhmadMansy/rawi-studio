@@ -19,7 +19,8 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
 - `packages/core/src` — engine. `engine.ts` (projects, lines, takes, lexicon, generate, export),
   `providers/` (one adapter per provider + `types.ts`; `anthropic.ts` is a key service, not a voice),
   `tashkeel.ts` (engines, word-by-word doc, locks, Quran spans), `tashkeel-local.ts` (rawi-ensemble ONNX,
-  pinned files + SHA-256, lazy `onnxruntime-node`), `quran.ts` (verified text, detection),
+  pinned files + SHA-256, lazy `onnxruntime-node`), `library.ts` (voice library / presets, provider switch),
+  `quran.ts` (verified text, detection),
   `arabic.ts` (pure helpers, also used by the renderer via `@rawi/core/arabic`), `importers.ts`, `audio.ts`, `db.ts`
   (migrations array; append, never edit old ones), `secrets.ts`.
 - `packages/cli/src` — `cli.ts` (commands) and `mcp.ts` (MCP server). Run directly with Node's type
@@ -68,4 +69,8 @@ RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
   app only opens installers it downloaded itself.
 - Export presets live in `EXPORT_PRESETS` (`packages/core/src/types.ts`); the renderer imports them
   from `@rawi/core/types`, which must stay free of Node imports.
+- Lexicon IPA goes only to providers with the `phonemes` capability (`SynthRequest.phonemes`); it is
+  part of the take hash only when used, so older takes stay cached. Others get the replacement.
+- Previews (`previewVoice`) are cached in `_previews` by voice + text and recorded in `usage`. They are
+  not exposed over MCP (MCP generation must go through `generate` and its limits).
 - UI: logical CSS properties only (RTL), every string in both languages.

@@ -51,12 +51,12 @@ revision counter and refreshes when Claude or the CLI changes a project.
 
 | #       | Scope                                                                                                                                                                                                                                                                                         | Status                                                                                                                     |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 24), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
+| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 26), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
 | **M1a** | Tashkeel with LLMs (Claude, Gemini), each result kept per line, side-by-side comparison, per-word picker, word locks; Quran spans from the verified Uthmani text (Tanzil) with detection of Quran in ordinary spelling                                                                        | **Done** (engine calls checked with mocks only: no keys on the machine)                                                    |
 | **M1b** | Local tashkeel: rawi-ensemble (Apache-2.0, 5 MB int8 ONNX, pinned and checksum-checked) on onnxruntime-node, free and offline; every engine leaves Quran it detects alone even when unmarked                                                                                                  | **Done**                                                                                                                   |
 | **M1c** | Cloud tashkeel APIs, behind the same engine interface                                                                                                                                                                                                                                         | Later                                                                                                                      |
 | **M2a** | Providers: Azure Speech, Google Cloud TTS, OpenAI, Amazon Polly, Cartesia, Fish Audio, MiniMax, Voxarium (local); export presets for web, mobile, Unity, Godot                                                                                                                                | **Done** (request shapes checked against each provider's docs and their live bad-key replies; real generation not yet run) |
-| **M2b** | Voice library with favorites and previews across providers; voice presets; whole-project provider switch; Azure SSML phonemes from the lexicon                                                                                                                                                | After M1                                                                                                                   |
+| **M2b** | Voice library across providers (saved voices with model, style and settings, also used as presets; browse, star, compare one sentence in several voices; samples cached); whole-project provider switch with gender/language-matched suggestions; Azure `<phoneme>` from lexicon IPA          | **Done** (checked with fake providers; real Azure IPA not yet run)                                                         |
 | **M3**  | QA: transcribe takes back (STT) and flag mismatches, duration/clipping/silence checks, review queue; waveform with words; forced alignment for providers without timestamps                                                                                                                   |                                                                                                                            |
 | **M4**  | Sound effects, music, voice design and cloning, translate-and-voice (AR↔EN), word splicing between takes, Python sidecar models, packaging (installer, auto-update)                                                                                                                           |                                                                                                                            |
 
@@ -84,12 +84,27 @@ The local model gives harakat, shadda, sukun, tanween and the dagger alef; hamza
 written. When the verified Quran text is downloaded, Quran found in a line is left alone by every
 engine even before it is marked as a span, and the run reports it.
 
+## Voice library and pronunciation
+
+A saved voice is a name plus a full voicing (provider, model, voice, style, settings) with notes and
+tags. Applying one copies it into the project default, a character or some lines, so editing the
+library never changes a project silently. Samples are cached by voice and text and count as usage.
+
+Switching a project's provider plans every place that names a voice elsewhere (default, characters,
+line overrides), suggests a voice of the same gender in the project language when the voice lists can
+be read, and drops the settings the new provider can't use (listed before applying). Takes are kept.
+
+A lexicon entry has a replacement, IPA, or both. Providers with the `phonemes` capability (Azure)
+say the word from the IPA (`<phoneme alphabet="ipa">`; Microsoft documents IPA for ar-EG and ar-SA,
+checked 2026-12-07); the others use the replacement, or the word as written.
+
 ## MCP tools
 
 `list_providers`, `list_models`, `list_voices`, `list_projects`, `create_project`, `update_project`,
 `import_script`, `upsert_lines`, `get_lines`, `delete_lines`, `lexicon`, `estimate`, `generate`,
 `list_takes`, `approve_take`, `import_audio_folder`, `export`, `usage`, `tashkeel`,
-`list_tashkeel_engines`, `local_tashkeel_model`, `get_tashkeel`, `edit_tashkeel`, `quran_spans`; prompt `voice_app_strings`.
+`list_tashkeel_engines`, `local_tashkeel_model`, `get_tashkeel`, `edit_tashkeel`, `quran_spans`, `voice_library`,
+`switch_provider`; prompt `voice_app_strings`.
 
 Guardrails: per-call and per-day character limits for MCP (Settings), projects can be hidden from
 MCP, keys are never returned.

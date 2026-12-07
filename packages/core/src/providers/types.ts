@@ -14,7 +14,9 @@ export type Capability =
   /** Language hint (settings.languageCode). */
   | 'languageCode'
   /** A named emotion or speaking style from Provider.emotions (settings.emotion). */
-  | 'emotion';
+  | 'emotion'
+  /** Exact pronunciations (IPA) for lexicon words (SynthRequest.phonemes). */
+  | 'phonemes';
 
 export interface ModelInfo {
   id: string;
@@ -54,6 +56,14 @@ export interface SynthRequest {
   /** Natural-language delivery direction ("warmly, for young children"). */
   style?: string;
   settings?: VoiceSettings;
+  /** Words to say exactly as written in IPA. Only for providers with the 'phonemes' capability. */
+  phonemes?: Phoneme[];
+}
+
+export interface Phoneme {
+  word: string;
+  /** IPA, e.g. "raːwiː". */
+  ipa: string;
 }
 
 export interface WordTiming {
