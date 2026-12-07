@@ -49,26 +49,40 @@ revision counter and refreshes when Claude or the CLI changes a project.
 
 ## Milestones
 
-| #       | Scope                                                                                                                                                                                                                                                                                 | Status                                                                                                                     |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
-| **M1**  | Tashkeel: local ONNX engine(s), LLM tashkeel (Claude/Gemini), cloud APIs, side-by-side diff, per-word picker, word locks; Quran spans from the verified Uthmani text                                                                                                                  | Next                                                                                                                       |
-| **M2a** | Providers: Azure Speech, Google Cloud TTS, OpenAI, Amazon Polly, Cartesia, Fish Audio, MiniMax, Voxarium (local); export presets for web, mobile, Unity, Godot                                                                                                                        | **Done** (request shapes checked against each provider's docs and their live bad-key replies; real generation not yet run) |
-| **M2b** | Voice library with favorites and previews across providers; voice presets; whole-project provider switch; Azure SSML phonemes from the lexicon                                                                                                                                        | After M1                                                                                                                   |
-| **M3**  | QA: transcribe takes back (STT) and flag mismatches, duration/clipping/silence checks, review queue; waveform with words; forced alignment for providers without timestamps                                                                                                           |                                                                                                                            |
-| **M4**  | Sound effects, music, voice design and cloning, translate-and-voice (AR↔EN), word splicing between takes, Python sidecar models, packaging (installer, auto-update)                                                                                                                   |                                                                                                                            |
+| #       | Scope                                                                                                                                                                                                                                                                                         | Status                                                                                                                     |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 23), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
+| **M1a** | Tashkeel with LLMs (Claude, Gemini), each result kept per line, side-by-side comparison, per-word picker, word locks; Quran spans from the verified Uthmani text (Tanzil) with detection of Quran in ordinary spelling                                                                        | **Done** (engine calls checked with mocks only: no keys on the machine)                                                    |
+| **M1b** | Local ONNX tashkeel engine(s) and cloud tashkeel APIs, behind the same engine interface                                                                                                                                                                                                       | Next                                                                                                                       |
+| **M2a** | Providers: Azure Speech, Google Cloud TTS, OpenAI, Amazon Polly, Cartesia, Fish Audio, MiniMax, Voxarium (local); export presets for web, mobile, Unity, Godot                                                                                                                                | **Done** (request shapes checked against each provider's docs and their live bad-key replies; real generation not yet run) |
+| **M2b** | Voice library with favorites and previews across providers; voice presets; whole-project provider switch; Azure SSML phonemes from the lexicon                                                                                                                                                | After M1                                                                                                                   |
+| **M3**  | QA: transcribe takes back (STT) and flag mismatches, duration/clipping/silence checks, review queue; waveform with words; forced alignment for providers without timestamps                                                                                                                   |                                                                                                                            |
+| **M4**  | Sound effects, music, voice design and cloning, translate-and-voice (AR↔EN), word splicing between takes, Python sidecar models, packaging (installer, auto-update)                                                                                                                           |                                                                                                                            |
 
 ## Quran rule
 
-Quran text is never auto-diacritized. Lines that look Quranic show a caution; M1 adds "Quran spans"
-that take their text from the verified Uthmani source and are flagged for human review. Prefer a
-real reciter's audio (see the `quran-word-audio` skill) over synthetic recitation.
+Quran text is never auto-diacritized. A **Quran span** marks words of a line as Quran: they are
+spoken from the verified Uthmani text (Tanzil, through api.alquran.cloud, downloaded once and checked:
+114 surahs, 6236 ayat) and are never sent to a tashkeel engine or edited word by word. Rawi finds
+Quran written in ordinary spelling and suggests spans; the user confirms each one (a passage that
+occurs in several ayat is flagged). Prefer a real reciter's audio (see the `quran-word-audio` skill)
+over synthetic recitation.
+
+## Tashkeel
+
+Each line keeps its tashkeel word by word (aligned with the words of its text), the words that are
+locked, its Quran spans, and the last result of each engine. An engine gets the words as JSON and
+must return the same letters; a word whose letters changed is rejected. Results are kept to compare
+and pick from; "apply" puts them into the unlocked words. Editing the tashkeel string elsewhere is
+read back word by word; if its letters no longer match the text it stays as typed (free-form).
+Changing a line's text drops its word choices and engine results.
 
 ## MCP tools
 
 `list_providers`, `list_models`, `list_voices`, `list_projects`, `create_project`, `update_project`,
 `import_script`, `upsert_lines`, `get_lines`, `delete_lines`, `lexicon`, `estimate`, `generate`,
-`list_takes`, `approve_take`, `import_audio_folder`, `export`, `usage`; prompt `voice_app_strings`.
+`list_takes`, `approve_take`, `import_audio_folder`, `export`, `usage`, `tashkeel`,
+`list_tashkeel_engines`, `get_tashkeel`, `edit_tashkeel`, `quran_spans`; prompt `voice_app_strings`.
 
 Guardrails: per-call and per-day character limits for MCP (Settings), projects can be hidden from
 MCP, keys are never returned.

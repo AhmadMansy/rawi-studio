@@ -8,6 +8,7 @@ export function SettingsView() {
   const { t, lang, setLang } = useI18n();
   const _toast = useToast();
   const [providers, reloadProviders] = useLoad(() => api.providers(), []);
+  const [services, reloadServices] = useLoad(() => api.keyServices(), []);
   const [info] = useLoad(() => api.appInfo(), []);
   const [today] = useLoad(() => api.usageToday(), []);
   const [summary] = useLoad(() => api.usageSummary(30), []);
@@ -33,6 +34,11 @@ export function SettingsView() {
         <p className="small muted">{t('keysOrderHint')}</p>
         {providers?.map((p) => (
           <ProviderKeys key={p.id} provider={p} onChange={reloadProviders} />
+        ))}
+        <h4>{t('keyServicesTitle')}</h4>
+        <p className="small muted">{t('keyServicesHint')}</p>
+        {services?.map((p) => (
+          <ProviderKeys key={p.id} provider={p} onChange={reloadServices} />
         ))}
       </section>
 

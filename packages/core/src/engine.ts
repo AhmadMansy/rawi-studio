@@ -6,7 +6,7 @@ import { durationMs, extOf, processAudio } from './audio.ts';
 import { openDb } from './db.ts';
 import { type FieldMapping, type ImportFormat, parseScript, type ScriptLine } from './importers.ts';
 import { takesDir } from './paths.ts';
-import { ProviderError, provider } from './providers/index.ts';
+import { KEY_SERVICES, keyOwner, ProviderError, provider } from './providers/index.ts';
 import { activeKeys, clearKeyHealth, keyHealth, keySecret, listKeys, markKey, restingUntil } from './secrets.ts';
 import type { ExportProfile, Line, LineStatus, Project, ProjectSettings, Source, Take, Voicing } from './types.ts';
 
@@ -316,6 +316,11 @@ export function upsertLines(
         continue;
       }
       const spokenChanged = next.text !== cur.text || next.tashkeel !== cur.tashkeel;
+      // Word-by-word tashkeel and engine results belong to the old words.
+      if (next.text !== cur.text) {
+        d.prepare('UPDATE lines SET tashkeel_doc = NULL WHERE id = ?').run(cur.id);
+        d.prepare('DELETE FROM tashkeel_candidates WHERE line_id = ?').run(cur.id);
+      }
       d.prepare(
         `UPDATE lines SET text = ?, tashkeel = ?, character = ?, style = ?, notes = ?, voice = ?, status = ?,
          approved_take_id = ?, updated_at = ? WHERE id = ?`,
@@ -633,7 +638,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type Failure = { kind: 'auth' | 'quota' | 'transient' | 'request'; restMs: number };
 
-function classify(e: unknown): Failure {
+/** How a failed provider call should be handled: rest the key, retry, or stop. */
+export function classifyFailure(e: unknown): Failure {
   const pe = e instanceof ProviderError ? e : null;
   if (pe?.auth) return { kind: 'auth', restMs: 30 * 60_000 };
   if (pe?.quota) return { kind: 'quota', restMs: pe.retryAfterMs ?? 60_000 };
@@ -675,7 +681,7 @@ async function synthWithFallback(v: Voicing, text: string) {
             return { ...r, keyId: k.id };
           } catch (e) {
             lastErr = e;
-            const f = classify(e);
+            const f = classifyFailure(e);
             if (f.kind === 'request') {
               // An unknown or retired model: try the next one in the chain.
               if (e instanceof ProviderError && e.status === 404 && models.length > 1) continue nextModel;
@@ -721,7 +727,7 @@ export interface KeyStatus {
 }
 
 export function keyStatus(providerId: string): KeyStatus[] {
-  provider(providerId);
+  keyOwner(providerId);
   const since = new Date().setHours(0, 0, 0, 0);
   const used = new Map(
     (
@@ -745,16 +751,18 @@ export function keyStatus(providerId: string): KeyStatus[] {
 
 /** Check one key with a cheap call. Clears its resting state when it works. */
 export async function testKey(providerId: string, keyId: string): Promise<{ ok: boolean; error?: string }> {
-  const prov = provider(providerId);
+  const service = KEY_SERVICES.find((s) => s.id === providerId);
+  const prov = service ? null : provider(providerId);
   const value = keySecret(keyId);
   if (value === null) return { ok: false, error: 'Key not found.' };
   try {
-    if (prov.verifyKey) await prov.verifyKey(value);
-    else await prov.listVoices(value);
+    if (service) await service.verifyKey(value);
+    else if (prov?.verifyKey) await prov.verifyKey(value);
+    else if (prov) await prov.listVoices(value);
     clearKeyHealth(keyId);
     return { ok: true };
   } catch (e) {
-    const f = classify(e);
+    const f = classifyFailure(e);
     if (f.kind === 'auth') markKey(providerId, keyId, '', now() + f.restMs, errText(e));
     return { ok: false, error: errText(e) };
   }

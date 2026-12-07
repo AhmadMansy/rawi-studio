@@ -93,6 +93,20 @@ const MIGRATIONS: string[] = [
   );
   ALTER TABLE usage ADD COLUMN key_id TEXT;
   `,
+  /* v3: tashkeel word by word (choices, locks, Quran spans) and each engine's last result. */
+  `
+  ALTER TABLE lines ADD COLUMN tashkeel_doc TEXT;
+  CREATE TABLE tashkeel_candidates (
+    id TEXT PRIMARY KEY,
+    line_id TEXT NOT NULL REFERENCES lines(id) ON DELETE CASCADE,
+    engine TEXT NOT NULL,
+    model TEXT NOT NULL,
+    words TEXT NOT NULL,
+    rejected TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    UNIQUE (line_id, engine)
+  );
+  `,
 ];
 
 let db: DatabaseSync | null = null;

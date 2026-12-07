@@ -313,6 +313,92 @@ export async function runMcp(): Promise<void> {
     }),
   );
 
+  /* ---------------------------------------------------------------- tashkeel */
+
+  server.registerTool(
+    'tashkeel',
+    {
+      description:
+        'Diacritize Arabic lines with an engine (claude or gemini; see list_tashkeel_engines). Each result is kept as a candidate per line; with apply=true it also replaces the unlocked words of the line (this drops the approval of changed lines). Words whose letters an engine changed are rejected. Quran spans are never sent to an engine. Costs API tokens; capped by the MCP per-call limit.',
+      inputSchema: {
+        project: projectArg,
+        engine: z.string().describe('claude | gemini'),
+        model: z.string().optional(),
+        keys: z.array(z.string()).optional().describe('Lines to diacritize; default all Arabic lines'),
+        onlyMissing: z.boolean().optional().describe('Only lines with no tashkeel yet'),
+        apply: z.boolean().optional().describe('Put the result into the lines (default false: candidates only)'),
+        context: z.string().optional().describe('One sentence about the text, e.g. "a story for young children"'),
+      },
+    },
+    wrap(({ project, ...o }) => core.runTashkeel(shared(project).id, { ...o, source: 'mcp' })),
+  );
+
+  server.registerTool(
+    'list_tashkeel_engines',
+    { description: 'Tashkeel engines, their models and whether a key is set (never the key).', inputSchema: {} },
+    wrap(() => core.listTashkeelEngines()),
+  );
+
+  server.registerTool(
+    'get_tashkeel',
+    {
+      description:
+        'Word-by-word tashkeel of one line: the words of the text (index from 0), the chosen form of each, locked words, Quran spans, and each engine’s candidate (with rejected word indexes).',
+      inputSchema: { project: projectArg, key: z.string() },
+    },
+    wrap(({ project, key }) => core.byKey.get(shared(project).id, key)),
+  );
+
+  server.registerTool(
+    'edit_tashkeel',
+    {
+      description:
+        'Change the tashkeel of single words (the form must keep the letters of the word), lock or unlock words so engines leave them alone, take every unlocked word from one engine’s candidate (use_engine), or clear the tashkeel (clear). Words inside Quran spans cannot be edited.',
+      inputSchema: {
+        project: projectArg,
+        key: z.string(),
+        words: z
+          .array(z.object({ index: z.number().int(), form: z.string().optional(), locked: z.boolean().optional() }))
+          .optional(),
+        use_engine: z.string().optional(),
+        clear: z.boolean().optional(),
+      },
+    },
+    wrap(({ project, key, words, use_engine, clear }) => {
+      const pid = shared(project).id;
+      if (clear) core.byKey.clear(pid, key);
+      if (use_engine) core.byKey.apply(pid, key, use_engine);
+      return words?.length ? core.byKey.edit(pid, key, words) : core.byKey.get(pid, key);
+    }),
+  );
+
+  server.registerTool(
+    'quran_spans',
+    {
+      description:
+        'Quran in lines. Never diacritize or retype Quran yourself: a Quran span replaces words of a line with the verified Uthmani text (Tanzil). action "suggest" finds Quran passages not yet marked (check ambiguous ones: the same words occur in several ayat); "set" marks words from..to (word indexes of the text) with a reference like 2:255, 2:255-257 or 2:255:3-7; "remove" unmarks the span starting at from; "text" returns the verified text of ref; "download" fetches the verified text once (needed before the others).',
+      inputSchema: {
+        project: projectArg,
+        action: z.enum(['suggest', 'set', 'remove', 'text', 'download']),
+        keys: z.array(z.string()).optional().describe('suggest: lines to scan (default all)'),
+        key: z.string().optional(),
+        from: z.number().int().optional(),
+        to: z.number().int().optional(),
+        ref: z.string().optional(),
+      },
+    },
+    wrap(async ({ project, action, keys, key, from, to, ref }) => {
+      const pid = shared(project).id;
+      if (action === 'download') return core.downloadQuran();
+      if (action === 'text') return { ref, text: core.quranText(ref ?? ''), source: core.QURAN_SOURCE };
+      if (action === 'suggest') return core.suggestQuranSpans(pid, keys);
+      if (!key || from === undefined) throw new Error('Give key and from.');
+      if (action === 'remove') return core.byKey.unquran(pid, key, from);
+      if (to === undefined || !ref) throw new Error('Give to and ref.');
+      return core.byKey.quran(pid, key, { from, to, ref });
+    }),
+  );
+
   const selectShape = {
     project: projectArg,
     keys: z.array(z.string()).optional().describe('Lines to voice; default all lines'),
@@ -469,7 +555,7 @@ export async function runMcp(): Promise<void> {
           role: 'user',
           content: {
             type: 'text',
-            text: `Using the rawi-studio tools: import ${file} into the project "${project}" (import_script), check the Arabic lines need tashkeel and add it with upsert_lines where missing (never change Quran text; take it from a verified Uthmani source), run estimate, then generate only missing lines, and export. Report what changed.`,
+            text: `Using the rawi-studio tools: import ${file} into the project "${project}" (import_script), mark Quran passages with quran_spans (suggest, then set the ones that are right), diacritize the Arabic lines that lack tashkeel with the tashkeel tool (apply=true) and spot-check a few with get_tashkeel, run estimate, then generate only missing lines, and export. Report what changed.`,
           },
         },
       ],

@@ -17,7 +17,9 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
 ## Layout
 
 - `packages/core/src` — engine. `engine.ts` (projects, lines, takes, lexicon, generate, export),
-  `providers/` (one adapter per provider + `types.ts`), `importers.ts`, `audio.ts`, `db.ts`
+  `providers/` (one adapter per provider + `types.ts`; `anthropic.ts` is a key service, not a voice),
+  `tashkeel.ts` (engines, word-by-word doc, locks, Quran spans), `quran.ts` (verified text, detection),
+  `arabic.ts` (pure helpers, also used by the renderer via `@rawi/core/arabic`), `importers.ts`, `audio.ts`, `db.ts`
   (migrations array; append, never edit old ones), `secrets.ts`.
 - `packages/cli/src` — `cli.ts` (commands) and `mcp.ts` (MCP server). Run directly with Node's type
   stripping: imports use `.ts` extensions and only erasable TS syntax (no enums, no parameter props).
@@ -42,7 +44,13 @@ RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
 - `RAWI_KEYSTORE=memory` keeps secrets in memory (tests, QA).
 - MCP generation goes through `core.generate({ source: 'mcp' })`, which enforces the per-call and
   per-day limits and the per-project MCP switch. Keep it that way for any new generating tool.
-- Do not auto-diacritize Quran text. Quran spans must come from verified Uthmani text.
+- Do not auto-diacritize Quran text. Quran spans must come from verified Uthmani text (`quran.ts`), and
+  words inside a span are never sent to a tashkeel engine.
+- Adding a tashkeel engine: implement `TashkeelEngine` in `tashkeel.ts` (or its own file) and add it to
+  `TASHKEEL_ENGINES`. It gets lines as word arrays and must return the same shape; the caller rejects
+  any word whose letters changed. Keys go through the same rotation (`keyProvider` names whose keys).
+  A service that only holds keys (like Anthropic) goes in `KEY_SERVICES` so Settings shows it.
+- Claude calls use the official `@anthropic-ai/sdk`, not raw fetch.
 - Adding a provider: implement `Provider` in `packages/core/src/providers/<id>.ts` (set `envVar`,
   `keyUrl`, `keyFormat` for multi-part keys, `needsKey: false` for local engines, `emotions` if it
   has named styles) and register it in `providers/index.ts`. Use the helpers in `providers/http.ts`

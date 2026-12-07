@@ -6,6 +6,7 @@ import { I18n, type Lang, makeT, useI18n } from './i18n.ts';
 import { LexiconTab } from './LexiconTab.tsx';
 import { ScriptTab } from './ScriptTab.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { TashkeelTab } from './TashkeelTab.tsx';
 import { cleanError, Field, Modal, ToastHost, useLoad, useToast } from './ui.tsx';
 import { VoiceTab } from './VoiceTab.tsx';
 
@@ -157,7 +158,7 @@ function Shell() {
   );
 }
 
-type Tab = 'script' | 'voice' | 'import' | 'lexicon' | 'export' | 'project';
+type Tab = 'script' | 'tashkeel' | 'voice' | 'import' | 'lexicon' | 'export' | 'project';
 
 function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () => void; onDeleted: () => void }) {
   const { t } = useI18n();
@@ -197,6 +198,7 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
 
   const tabs: [Tab, string][] = [
     ['script', t('tabScript')],
+    ['tashkeel', t('tabTashkeel')],
     ['voice', t('tabVoice')],
     ['import', t('tabImport')],
     ['lexicon', t('tabLexicon')],
@@ -230,6 +232,7 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
         ))}
       </div>
       {tab === 'script' && <ScriptTab project={project} lines={lines} takes={takes} reload={reload} />}
+      {tab === 'tashkeel' && <TashkeelTab project={project} lines={lines} reload={reload} />}
       {tab === 'voice' && <VoiceTab project={project} characters={characters} onSaved={reload} />}
       {tab === 'import' && (
         <ImportTab

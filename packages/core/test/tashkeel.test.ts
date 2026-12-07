@@ -1,0 +1,222 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rawi-tashkeel-'));
+process.env.RAWI_DATA_DIR = tmp;
+process.env.RAWI_KEYSTORE = 'memory';
+const core = await import('../src/index.ts');
+
+/* Real Tanzil text for al-Fatiha and al-Ikhlas (as the API serves it, BOM and basmala
+ * included); filler for the other surahs so the file passes the 114 / 6236 check. */
+const FATIHA = [
+  `${String.fromCharCode(0xfeff)}بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ`,
+  'ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ',
+  'ٱلرَّحْمَٰنِ ٱلرَّحِيمِ',
+  'مَٰلِكِ يَوْمِ ٱلدِّينِ',
+  'إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ',
+  'ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ',
+  'صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ',
+];
+const IKHLAS = ['بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'ٱللَّهُ ٱلصَّمَدُ', 'لَمْ يَلِدْ وَلَمْ يُولَدْ', 'وَلَمْ يَكُن لَّهُۥ كُفُوًا أَحَدٌۢ'];
+
+function fakeQuran(): Response {
+  const surahs = [];
+  let left = 6236 - FATIHA.length - IKHLAS.length;
+  for (let s = 1; s <= 114; s++) {
+    let ayat: string[];
+    if (s === 1) ayat = FATIHA;
+    else if (s === 112) ayat = IKHLAS;
+    else {
+      const n = s === 114 ? left : Math.min(left - (114 - s), 55);
+      ayat = Array.from({ length: n }, (_, i) => `ءاية ${s} ${i + 1}`);
+      left -= n;
+    }
+    surahs.push({ number: s, ayahs: ayat.map((text, i) => ({ numberInSurah: i + 1, text })) });
+  }
+  return new Response(JSON.stringify({ code: 200, data: { surahs } }));
+}
+
+/* A keyless fake engine (uses the local Voxarium slot, which needs no key). */
+const calls: string[][][] = [];
+const fake: import('../src/tashkeel.ts').TashkeelEngine = {
+  id: 'fake',
+  label: 'Fake',
+  keyProvider: 'voxarium',
+  models: [{ id: 'm', label: 'm' }],
+  defaultModel: 'm',
+  async diacritize(_key, _model, lines) {
+    calls.push(lines);
+    const dict: Record<string, string> = { كان: 'كَانَ', يا: 'يَا', ما: 'مَا', قال: 'قَالَ', الولد: 'الْوَلَدُ' };
+    // "ولد" comes back with a changed letter: it must be rejected.
+    return lines.map((l) => l.map((w) => (w === 'ولد' ? 'وَلَدٌّا' : (dict[w] ?? w))));
+  },
+};
+
+describe('arabic helpers', () => {
+  it('tokenizes, strips marks and rebuilds', () => {
+    expect(core.words('كَانَ، يا ما كان!')).toEqual(['كَانَ', 'يا', 'ما', 'كان']);
+    expect(core.stripMarks('كَانَ')).toBe('كان');
+    expect(core.mapWords('أ ب، ج', (i, w) => (i === 1 ? 'X' : w))).toBe('أ X، ج');
+    expect(core.looseKey('ٱلْعَٰلَمِينَ')).toBe(core.looseKey('العالمين'));
+  });
+});
+
+describe('tashkeel', () => {
+  let pid = '';
+  beforeAll(() => {
+    core.TASHKEEL_ENGINES.push(fake);
+    pid = core.createProject({ name: 'T' }).id;
+    core.upsertLines(pid, [
+      { key: 'a', text: 'كان يا ما كان' },
+      { key: 'b', text: 'قال الولد ولد' },
+      { key: 'c', text: 'Hello' },
+    ]);
+  });
+  afterAll(() => {
+    core.closeDb();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('keeps a candidate without touching the line, then applies it', async () => {
+    const r = await core.runTashkeel(pid, { engine: 'fake' });
+    expect(r.map((x) => x.key)).toEqual(['a', 'b']); // English line skipped
+    expect(core.getLines(pid, { keys: ['a'] })[0]?.tashkeel).toBeNull();
+    const a = core.byKey.apply(pid, 'a', 'fake');
+    expect(a.tashkeel).toBe('كَانَ يَا مَا كَانَ');
+    expect(a.chosen).toEqual(['كَانَ', 'يَا', 'مَا', 'كَانَ']);
+  });
+
+  it('rejects words whose letters changed', async () => {
+    const r = await core.runTashkeel(pid, { engine: 'fake', keys: ['b'], apply: true });
+    expect(r[0]).toMatchObject({ key: 'b', rejected: 1, changed: 2 });
+    expect(core.byKey.get(pid, 'b').tashkeel).toBe('قَالَ الْوَلَدُ ولد');
+  });
+
+  it('respects locks and per-word edits', async () => {
+    core.byKey.edit(pid, 'b', [{ index: 1, form: 'الوَلَدُ', locked: true }]);
+    expect(() => core.byKey.edit(pid, 'b', [{ index: 2, form: 'وَلَدَا' }])).toThrow(/letters/);
+    await core.runTashkeel(pid, { engine: 'fake', keys: ['b'], apply: true });
+    const b = core.byKey.get(pid, 'b');
+    expect(b.chosen[1]).toBe('الوَلَدُ');
+    expect(b.locks).toEqual([1]);
+  });
+
+  it('reads back a tashkeel typed elsewhere, or treats it as free-form', () => {
+    core.upsertLines(pid, [{ key: 'a', tashkeel: 'كَانَ يَا مَا كَانَ!' }]);
+    expect(core.byKey.get(pid, 'a').freeForm).toBe(false);
+    core.upsertLines(pid, [{ key: 'a', tashkeel: 'كان زمان' }]);
+    expect(core.byKey.get(pid, 'a').freeForm).toBe(true);
+  });
+
+  it('changing the text drops word choices and candidates', () => {
+    core.upsertLines(pid, [{ key: 'b', text: 'قال الولد' }]);
+    const b = core.byKey.get(pid, 'b');
+    expect(b.candidates).toEqual([]);
+    expect(b.locks).toEqual([]);
+  });
+
+  it('downloads the verified Quran text and strips the extra basmala', async () => {
+    await core.downloadQuran(async () => fakeQuran());
+    expect(core.ayah(1, 1)).toBe('بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ');
+    expect(core.ayah(112, 1)).toBe('قُلْ هُوَ ٱللَّهُ أَحَدٌ');
+    expect(core.quranText('112:1-2')).toBe('قُلْ هُوَ ٱللَّهُ أَحَدٌ ٱللَّهُ ٱلصَّمَدُ');
+    expect(core.quranText('1:7:1-2')).toBe('صِرَٰطَ ٱلَّذِينَ');
+    expect(() => core.quranText('1:8')).toThrow();
+  });
+
+  it('finds Quran passages in plain spelling and never sends them to an engine', async () => {
+    core.upsertLines(pid, [{ key: 'q', text: 'قال الولد: الحمد لله رب العالمين الرحمن الرحيم' }]);
+    const s = core.suggestQuranSpans(pid, ['q']);
+    expect(s).toHaveLength(1);
+    expect(s[0]).toMatchObject({ from: 2, to: 7, ref: '1:2-3' });
+    const span = s[0] as core.QuranSuggestion;
+    const q = core.byKey.quran(pid, 'q', span);
+    expect(q.tashkeel).toBe('قال الولد: ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ');
+    calls.length = 0;
+    await core.runTashkeel(pid, { engine: 'fake', keys: ['q'], apply: true });
+    expect(calls[0]?.[0]).toEqual(['قال', 'الولد', '…', '…', '…', '…', '…', '…']);
+    const after = core.byKey.get(pid, 'q');
+    expect(after.tashkeel).toBe('قَالَ الْوَلَدُ: ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ');
+    expect(() => core.byKey.edit(pid, 'q', [{ index: 3, form: 'للهِ' }])).toThrow(/Quran/);
+    expect(core.suggestQuranSpans(pid, ['q'])).toEqual([]);
+  });
+
+  it('handles a word split differently from the Uthmani text', () => {
+    core.upsertLines(pid, [{ key: 'k', text: 'قل هو الله أحد الله الصمد' }]);
+    expect(core.suggestQuranSpans(pid, ['k'])[0]).toMatchObject({ from: 0, to: 5, ref: '112:1-2' });
+  });
+});
+
+describe('tashkeel engines (mocked HTTP)', () => {
+  const realFetch = globalThis.fetch;
+  afterAll(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('Gemini sends a JSON schema request and reads the lines back', async () => {
+    let seen: { url: string; body: Record<string, unknown>; key: string | null } | null = null;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      seen = { url, body: JSON.parse(init.body as string), key: new Headers(init.headers).get('x-goog-api-key') };
+      const text = JSON.stringify({ lines: [['كَانَ', 'يَا']] });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }));
+    }) as typeof fetch;
+    const out = await core.geminiTashkeel.diacritize('k1', 'gemini-3.8-flash', [['كان', 'يا']]);
+    expect(out).toEqual([['كَانَ', 'يَا']]);
+    expect(seen?.url).toMatch(/models\/gemini-3\.8-flash:generateContent$/);
+    expect(seen?.key).toBe('k1');
+    expect((seen?.body.generationConfig as Record<string, unknown> | undefined)?.responseMimeType).toBe(
+      'application/json',
+    );
+  });
+
+  it('Gemini quota errors mark the error as quota', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED', message: 'quota' } }), {
+        status: 429,
+      })) as typeof fetch;
+    await expect(core.geminiTashkeel.diacritize('k', 'm', [['كان']])).rejects.toMatchObject({ quota: true });
+  });
+
+  it('Claude asks for structured JSON at low effort and parses it', async () => {
+    let body: Record<string, unknown> = {};
+    let headers = new Headers();
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      headers = new Headers(init.headers);
+      return new Response(
+        JSON.stringify({
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-opus-5-5',
+          content: [{ type: 'text', text: JSON.stringify({ lines: [['قَالَ']] }) }],
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+        { headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    expect(await core.claudeTashkeel.diacritize('sk-test', 'claude-opus-5-5', [['قال']])).toEqual([['قَالَ']]);
+    // SDK 1.x sends the key as a bearer token (older versions used x-api-key).
+    expect(headers.get('authorization') ?? headers.get('x-api-key')).toMatch(/sk-test/);
+    expect(body.model).toBe('claude-opus-5-5');
+    expect(body.output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } });
+    expect(body.fallbacks).toBe('default');
+  });
+
+  it('Claude auth errors mark the key unusable', async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }),
+        {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        },
+      )) as typeof fetch;
+    await expect(core.claudeTashkeel.diacritize('bad', 'claude-opus-5-5', [['قال']])).rejects.toMatchObject({
+      auth: true,
+    });
+  });
+});

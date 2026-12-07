@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Entry } from '@napi-rs/keyring';
 import { openDb } from './db.ts';
-import { PROVIDERS } from './providers/index.ts';
+import { KEY_SERVICES, PROVIDERS } from './providers/index.ts';
 
 /*
  * API keys live in the operating-system keychain (Windows Credential Manager,
@@ -14,7 +14,8 @@ import { PROVIDERS } from './providers/index.ts';
  * RAWI_KEYSTORE=memory keeps secrets in memory (tests).
  */
 const SERVICE = 'rawi-studio';
-const envName = (provider: string) => PROVIDERS.find((p) => p.id === provider)?.envVar;
+const envName = (provider: string) =>
+  PROVIDERS.find((p) => p.id === provider)?.envVar ?? KEY_SERVICES.find((s) => s.id === provider)?.envVar;
 /** Local engines (needsKey: false) get this stand-in key. */
 export const LOCAL_KEY = { id: 'local', label: 'local', value: '' };
 const keyless = (provider: string) => PROVIDERS.find((p) => p.id === provider)?.needsKey === false;

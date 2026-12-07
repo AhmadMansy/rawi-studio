@@ -14,6 +14,13 @@ const HELP = `Rawi Studio CLI
   rawi estimate <project> [--keys a,b] [--missing]
   rawi generate <project> [--keys a,b] [--missing] [--force] [--approve]
   rawi export <project> [--dir <folder>]
+  rawi tashkeel <project> [--engine claude|gemini] [--model id] [--keys a,b] [--missing] [--apply]
+                [--context "a story for children"]   diacritize Arabic lines (candidates; --apply uses them)
+  rawi tashkeel-show <project> <key>         word by word: chosen form, locks, Quran spans, candidates
+  rawi quran download                        fetch the verified Uthmani text (once)
+  rawi quran suggest <project> [--keys a,b]  Quran passages not yet marked as spans
+  rawi quran set <project> <key> <from> <to> <ref>   e.g. ... greeting 2 7 1:2-3
+  rawi quran text <ref>                      verified text of 2:255, 2:255-257 or 2:255:3-7
   rawi voices <provider> [search]
   rawi key add <provider> [--label name]     add a key, read from stdin;
                                              several keys are tried in order when one is used up
@@ -103,6 +110,54 @@ async function main(argv: string[]) {
       const dir = flag(args, 'dir');
       const r = await core.exportProject(pos[0] ?? '', dir ? { dir } : {});
       return print({ dir: r.dir, written: r.written.length, skipped: r.skipped.length, manifest: r.manifest });
+    }
+    case 'tashkeel': {
+      const project = pos[0];
+      if (!project) throw new Error('rawi tashkeel <project> [--engine claude|gemini]');
+      const r = await core.runTashkeel(project, {
+        engine: flag(args, 'engine') ?? 'claude',
+        model: flag(args, 'model'),
+        keys: list(flag(args, 'keys')),
+        onlyMissing: has(args, 'missing'),
+        apply: has(args, 'apply'),
+        context: flag(args, 'context'),
+        source: 'cli',
+        onProgress: (d, t) => process.stderr.write(`\r${d}/${t}`),
+      });
+      process.stderr.write('\n');
+      return print(r.map((x) => `${x.key}\t${x.error ?? `${x.changed} changed, ${x.rejected} rejected`}`).join('\n'));
+    }
+    case 'tashkeel-show': {
+      const t = core.byKey.get(pos[0] ?? '', pos[1] ?? '');
+      const out = [`${t.key}: ${t.tashkeel ?? t.text}${t.freeForm ? '  (typed by hand)' : ''}`];
+      t.base.forEach((w, i) => {
+        const q = t.quran.find((s) => s.from <= i && i <= s.to);
+        const c = t.candidates.map((x) => `${x.engine}:${x.words[i]}${x.rejected.includes(i) ? '✗' : ''}`).join('  ');
+        out.push(
+          `${String(i).padStart(3)} ${w}\t→ ${q ? `[Quran ${q.ref}]` : t.chosen[i]}${t.locks.includes(i) ? ' (locked)' : ''}\t${c}`,
+        );
+      });
+      return print(out.join('\n'));
+    }
+    case 'quran': {
+      const [sub, a, b, c, d, e] = pos;
+      if (sub === 'download') return print(await core.downloadQuran());
+      if (sub === 'text') return print(core.quranText(a ?? ''));
+      if (sub === 'suggest')
+        return print(
+          core
+            .suggestQuranSpans(a ?? '', list(flag(args, 'keys')))
+            .map(
+              (m) => `${m.key}\t${m.from}-${m.to}\t${m.ref}${m.ambiguous ? ' (also elsewhere: check)' : ''}\t${m.text}`,
+            )
+            .join('\n') || 'No unmarked Quran passages.',
+        );
+      if (sub === 'set') {
+        if (!a || !b || c === undefined || d === undefined || !e)
+          throw new Error('rawi quran set <project> <key> <from> <to> <ref>');
+        return print(core.byKey.quran(a, b, { from: Number(c), to: Number(d), ref: e }).tashkeel);
+      }
+      throw new Error('rawi quran download | suggest | set | text');
     }
     case 'voices': {
       const id = pos[0] ?? 'gemini';

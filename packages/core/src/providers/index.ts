@@ -1,3 +1,4 @@
+import { anthropicKeys, type KeyService } from './anthropic.ts';
 import { azure } from './azure.ts';
 import { cartesia } from './cartesia.ts';
 import { elevenlabs } from './elevenlabs.ts';
@@ -24,6 +25,15 @@ export const PROVIDERS: Provider[] = [
   voxarium,
 ];
 
+/** Services that only hold API keys for other features (Claude tashkeel), not voices. */
+export const KEY_SERVICES: KeyService[] = [anthropicKeys];
+
+/** A TTS provider or a key service: anything that has keys in Settings. */
+export function keyOwner(id: string): { id: string; label: string; envVar?: string; needsKey?: boolean } {
+  const s = KEY_SERVICES.find((x) => x.id === id);
+  return s ?? provider(id);
+}
+
 /** Add an adapter at runtime (tests, future plugins). */
 export function registerProvider(p: Provider): void {
   const i = PROVIDERS.findIndex((x) => x.id === p.id);
@@ -37,5 +47,6 @@ export function provider(id: string): Provider {
   return p;
 }
 
+export { anthropicError, type KeyService } from './anthropic.ts';
 export * from './local-app.ts';
 export * from './types.ts';

@@ -23,6 +23,22 @@ const localApp = (provider: string) => {
   return l;
 };
 
+const providerSummaries = () =>
+  core.PROVIDERS.map((p) => ({
+    id: p.id,
+    label: p.label,
+    capabilities: p.capabilities,
+    defaultModel: p.defaultModel,
+    defaultVoice: p.defaultVoice,
+    hasKey: core.hasKey(p.id),
+    needsKey: p.needsKey !== false,
+    keyFormat: p.keyFormat,
+    keyUrl: p.keyUrl,
+    emotions: p.emotions ?? [],
+    local: p.local ? { name: p.local.name, downloadPage: p.local.downloadPage } : null,
+  }));
+type ProviderSummary = ReturnType<typeof providerSummaries>[number];
+
 /* Everything the renderer may call. Keys can be set or removed but never read back. */
 const api = {
   appInfo: () => ({
@@ -30,20 +46,40 @@ const api = {
     dataDir: core.dataDir(),
     cliPath: path.resolve(here, '../../../../packages/cli/src/cli.ts'),
   }),
-  providers: () =>
-    core.PROVIDERS.map((p) => ({
-      id: p.id,
-      label: p.label,
-      capabilities: p.capabilities,
-      defaultModel: p.defaultModel,
-      defaultVoice: p.defaultVoice,
-      hasKey: core.hasKey(p.id),
-      needsKey: p.needsKey !== false,
-      keyFormat: p.keyFormat,
-      keyUrl: p.keyUrl,
-      emotions: p.emotions ?? [],
-      local: p.local ? { name: p.local.name, downloadPage: p.local.downloadPage } : null,
+  providers: providerSummaries,
+  /* Keys for other features (Anthropic for Claude tashkeel), shown with the providers' keys. */
+  keyServices: (): ProviderSummary[] =>
+    core.KEY_SERVICES.map((s) => ({
+      id: s.id,
+      label: s.label,
+      capabilities: [],
+      defaultModel: '',
+      defaultVoice: '',
+      hasKey: core.hasKey(s.id),
+      needsKey: true,
+      keyFormat: undefined,
+      keyUrl: s.keyUrl,
+      emotions: [],
+      local: null,
     })),
+
+  /* Tashkeel: engines, word-by-word choices, Quran spans. */
+  tashkeelEngines: () => core.listTashkeelEngines(),
+  lineTashkeel: (lineId: string) => core.lineTashkeel(lineId),
+  runTashkeel: async (jobId: string, id: string, o: Omit<core.TashkeelRunOptions, 'source' | 'onProgress'>) =>
+    core.runTashkeel(id, {
+      ...o,
+      source: 'ui',
+      onProgress: (done, total) => win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: '' } }),
+    }),
+  editTashkeelWords: (lineId: string, edits: core.WordEdit[]) => core.editTashkeelWords(lineId, edits),
+  applyCandidate: (lineId: string, engine: string) => core.applyCandidate(lineId, engine),
+  clearTashkeel: (lineId: string) => core.clearTashkeel(lineId),
+  quranAvailable: () => core.quranAvailable(),
+  downloadQuran: () => core.downloadQuran(),
+  suggestQuranSpans: (id: string, keys?: string[]) => core.suggestQuranSpans(id, keys),
+  setQuranSpan: (lineId: string, span: { from: number; to: number; ref: string }) => core.setQuranSpan(lineId, span),
+  removeQuranSpan: (lineId: string, from: number) => core.removeQuranSpan(lineId, from),
 
   /* Local engines (Voxarium): detect, start, download. */
   localStatus: (provider: string) => localApp(provider).status(),

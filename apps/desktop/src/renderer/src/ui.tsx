@@ -140,5 +140,5 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
-/** Rough Quran detection: Uthmani-only marks (pause signs, alef wasla). Used only to show a caution. */
-export const looksLikeQuran = (s: string) => /[ۖ-ۭٱ]/.test(s);
+/** Rough Quran detection (Uthmani-only marks); shows a caution only. */
+export { looksLikeQuran } from '@rawi/core/arabic';
