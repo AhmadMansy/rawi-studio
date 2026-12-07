@@ -19,4 +19,5 @@ export {
   updateKey,
 } from './secrets.ts';
 export * from './tashkeel.ts';
+export * from './tashkeel-local.ts';
 export * from './types.ts';

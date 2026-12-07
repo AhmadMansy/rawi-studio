@@ -5,8 +5,9 @@ import { classifyFailure, getAppSettings, getLine, getLines, getProject, upsertL
 import { anthropicClient, anthropicError } from './providers/anthropic.ts';
 import { googleFailure } from './providers/http.ts';
 import { ProviderError } from './providers/types.ts';
-import { findQuran, type QuranMatch, quranText } from './quran.ts';
+import { findQuran, type QuranMatch, quranAvailable, quranText } from './quran.ts';
 import { activeKeys, markKey, restingUntil } from './secrets.ts';
+import { localModelStatus, localTashkeel } from './tashkeel-local.ts';
 import type { Line, Source } from './types.ts';
 
 /*
@@ -126,6 +127,10 @@ export interface TashkeelEngine {
   label: string;
   /** Whose API keys it uses (a TTS provider id or a key service such as "anthropic"). */
   keyProvider: string;
+  /** False for engines that run on this computer. */
+  needsKey?: boolean;
+  /** Runs on this computer (a model file that must be downloaded first). */
+  local?: boolean;
   models: TashkeelModel[];
   defaultModel: string;
   /** Diacritize lines given as word arrays. Must return the same shape. */
@@ -232,7 +237,9 @@ export const geminiTashkeel: TashkeelEngine = {
   },
 };
 
-export const TASHKEEL_ENGINES: TashkeelEngine[] = [claudeTashkeel, geminiTashkeel];
+export const TASHKEEL_ENGINES: TashkeelEngine[] = [localTashkeel, claudeTashkeel, geminiTashkeel];
+
+const hasKeyFor = (e: TashkeelEngine) => e.needsKey === false || activeKeys(e.keyProvider).length > 0;
 
 export function tashkeelEngine(id: string): TashkeelEngine {
   const e = TASHKEEL_ENGINES.find((x) => x.id === id);
@@ -247,12 +254,16 @@ export function listTashkeelEngines() {
     keyProvider: e.keyProvider,
     models: e.models,
     defaultModel: e.defaultModel,
-    hasKey: activeKeys(e.keyProvider).length > 0,
+    hasKey: hasKeyFor(e),
+    local: Boolean(e.local),
+    /** Local engines: whether the model file is on this computer. */
+    ready: e.local ? localModelStatus().ready : true,
   }));
 }
 
 /** Same key rotation as speech: try each key in order; a resting key is skipped. */
 async function withKeys<T>(engine: TashkeelEngine, model: string, fn: (key: string) => Promise<T>): Promise<T> {
+  if (engine.needsKey === false) return fn('');
   const keys = activeKeys(engine.keyProvider);
   if (!keys.length) throw new Error(`No API key for ${engine.label}. Add one in Settings → Providers.`);
   let lastErr: unknown;
@@ -357,6 +368,8 @@ export interface TashkeelRunResult {
   key: string;
   changed: number;
   rejected: number;
+  /** Quran found in the line but not marked as a span: left alone; mark it with quran_spans. */
+  quranUnmarked?: number;
   error?: string;
 }
 
@@ -366,8 +379,9 @@ export async function runTashkeel(projectId: string, opts: TashkeelRunOptions): 
   const p = getProject(projectId);
   const engine = tashkeelEngine(opts.engine);
   const model = opts.model || engine.defaultModel;
-  if (!activeKeys(engine.keyProvider).length)
-    throw new Error(`No API key for ${engine.label}. Add one in Settings → Providers.`);
+  if (engine.local && !localModelStatus().ready)
+    throw new Error(`${engine.label} is not downloaded yet (about 5 MB). Download it first.`);
+  if (!hasKeyFor(engine)) throw new Error(`No API key for ${engine.label}. Add one in Settings → Providers.`);
   let lines = getLines(p.id, opts.keys?.length ? { keys: opts.keys } : {}).filter((l) => hasArabic(l.text));
   if (opts.onlyMissing) lines = lines.filter((l) => !l.tashkeel);
   const chars = lines.reduce((a, l) => a + l.text.length, 0);
@@ -376,11 +390,17 @@ export async function runTashkeel(projectId: string, opts: TashkeelRunOptions): 
     const max = getAppSettings()['mcp.maxCharsPerCall'];
     if (chars > max) throw new Error(`This is ${chars} characters; the MCP limit per call is ${max}. Pass fewer keys.`);
   }
-  // Quran words are never sent to an engine: they become "…".
+  // Quran words are never sent to an engine: they become "…". That covers marked spans and,
+  // when the verified text is downloaded, Quran found in the line that nobody marked yet.
+  const canDetect = quranAvailable();
   const jobs = lines.map((l) => {
     const { doc } = readDoc(l);
-    const input = words(l.text).map((w, i) => (spanAt(doc, i) ? '…' : w));
-    return { line: l, doc, input };
+    const found = canDetect
+      ? findQuran(l.text).filter((m) => !doc.quran.some((q) => q.from <= m.to && m.from <= q.to))
+      : [];
+    const unmarked = (i: number) => found.some((m) => m.from <= i && i <= m.to);
+    const input = words(l.text).map((w, i) => (spanAt(doc, i) || unmarked(i) ? '…' : w));
+    return { line: l, doc, input, quranUnmarked: found.length };
   });
   const batches: (typeof jobs)[] = [];
   let cur: typeof jobs = [];
@@ -427,7 +447,7 @@ export async function runTashkeel(projectId: string, opts: TashkeelRunOptions): 
       }
       const rejected: number[] = [];
       const cand = j.input.map((w, i) => {
-        if (w === '…') return words(j.line.text)[i] as string;
+        if (w === '…') return j.doc.words[i] ?? (words(j.line.text)[i] as string);
         const g = (got[i] ?? '').trim();
         if (stripMarks(g) === stripMarks(w)) return g;
         rejected.push(i);
@@ -450,7 +470,12 @@ export async function runTashkeel(projectId: string, opts: TashkeelRunOptions): 
         });
         if (changed) saveDoc(getLine(j.line.id), next);
       }
-      results.push({ key: j.line.key, changed, rejected: rejected.length });
+      results.push({
+        key: j.line.key,
+        changed,
+        rejected: rejected.length,
+        ...(j.quranUnmarked ? { quranUnmarked: j.quranUnmarked } : {}),
+      });
     });
     done += batch.length;
     opts.onProgress?.(done, jobs.length);

@@ -143,6 +143,15 @@ describe('tashkeel', () => {
     expect(core.suggestQuranSpans(pid, ['q'])).toEqual([]);
   });
 
+  it('leaves unmarked Quran alone when the verified text is available', async () => {
+    core.upsertLines(pid, [{ key: 'u', text: 'قال: الحمد لله رب العالمين' }]);
+    calls.length = 0;
+    const [r] = await core.runTashkeel(pid, { engine: 'fake', keys: ['u'], apply: true });
+    expect(r?.quranUnmarked).toBe(1);
+    expect(calls[0]?.[0]).toEqual(['قال', '…', '…', '…', '…']);
+    expect(core.byKey.get(pid, 'u').tashkeel).toBe('قَالَ: الحمد لله رب العالمين');
+  });
+
   it('handles a word split differently from the Uthmani text', () => {
     core.upsertLines(pid, [{ key: 'k', text: 'قل هو الله أحد الله الصمد' }]);
     expect(core.suggestQuranSpans(pid, ['k'])[0]).toMatchObject({ from: 0, to: 5, ref: '112:1-2' });
@@ -218,5 +227,60 @@ describe('tashkeel engines (mocked HTTP)', () => {
     await expect(core.claudeTashkeel.diacritize('bad', 'claude-opus-5-5', [['قال']])).rejects.toMatchObject({
       auth: true,
     });
+  });
+});
+
+describe('local tashkeel (rawi-ensemble)', () => {
+  const FATHA = String.fromCharCode(0x64e);
+  const DAMMA = String.fromCharCode(0x64f);
+  const HAMZA_ABOVE = String.fromCharCode(0x654);
+  // Tiny fake vocabulary: ids for a few NFD letters; class 1 = fatha, 2 = damma + hamza above.
+  const charId = new Map([
+    [' ', 3],
+    ['ا', 10],
+    ['ك', 11],
+    ['ن', 12],
+    ['ل', 13],
+  ]);
+  const classes = ['', FATHA, DAMMA + HAMZA_ABOVE];
+
+  it('encodes the bare letters of the whole line and remembers hamza', () => {
+    const enc = core.encodeLine(['كَان', 'أل', 'ok'], charId);
+    expect(enc.ids).toEqual([11, 10, 12, 3, 10, 13, 3, 1, 1]);
+    expect(enc.spans[1]?.bases[0]).toEqual({ ch: 'ا', keep: HAMZA_ABOVE });
+  });
+
+  it('takes harakat from the model but keeps the letters (and hamza) as written', () => {
+    const words = ['كان', 'أل', 'ok'];
+    const enc = core.encodeLine(words, charId);
+    // كان: fatha, fatha, none · space · ا(+hamza from model, dropped), ل: damma+hamza → damma only
+    const out = core.decodeLine(words, enc, [1, 1, 0, 0, 2, 2, 0, 1, 1], classes);
+    expect(out[0]).toBe(`ك${FATHA}ا${FATHA}ن`);
+    expect(out[1]).toBe(`أ${DAMMA}ل${DAMMA}`);
+    expect(out[2]).toBe('ok');
+    expect(out.map(core.stripMarks)).toEqual(words.map(core.stripMarks));
+  });
+
+  it('refuses a download that does not match its checksum', async () => {
+    const st = core.localModelStatus();
+    await expect(core.downloadLocalModel(undefined, async () => new Response('not the model'))).rejects.toThrow(
+      /checksum/,
+    );
+    expect(core.localModelStatus().ready).toBe(false);
+    expect(fs.existsSync(path.join(st.dir, 'rawi_ensemble.int8.onnx'))).toBe(false);
+  });
+
+  // Real model: set RAWI_TEST_MODEL_DIR to a folder with rawi_ensemble.int8.onnx and vocab.json.
+  const modelDir = process.env.RAWI_TEST_MODEL_DIR;
+  it.skipIf(!modelDir)('diacritizes with the real model', async () => {
+    const st = core.localModelStatus();
+    fs.mkdirSync(st.dir, { recursive: true });
+    for (const f of ['rawi_ensemble.int8.onnx', 'vocab.json'])
+      fs.copyFileSync(path.join(modelDir as string, f), path.join(st.dir, f));
+    core.resetLocalModel();
+    const [out] = await core.localTashkeel.diacritize('', 'rawi-ensemble-int8', [['ذهب', 'الولد', 'إلى', 'المدرسة']]);
+    expect(out?.map(core.stripMarks)).toEqual(['ذهب', 'الولد', 'إلى', 'المدرسة']);
+    expect(out?.[0]).toBe('ذَهَبَ');
+    expect(core.listTashkeelEngines().find((e) => e.id === 'rawi-local')?.ready).toBe(true);
   });
 });

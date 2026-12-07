@@ -260,6 +260,12 @@ const en = {
   shiftClickHint: 'Click a word to pick its form; Shift+click to select several words.',
   keyServicesTitle: 'Other services',
   keyServicesHint: 'Keys used by features other than voices: Anthropic for Claude tashkeel.',
+  notDownloaded: 'not downloaded',
+  quranLeftAlone: 'Quran found in {n} places was left alone. Use “Find Quran in the lines” to mark it.',
+  downloadModel: 'Download the model (5 MB)',
+  modelDownloaded: 'Local tashkeel model downloaded',
+  localEngineHint:
+    'Runs on this computer: free, offline, a few milliseconds per line. Good as a first pass; check case endings, or compare with Claude or Gemini. Model: rawi-ensemble (Apache-2.0).',
 };
 
 export type Key = keyof typeof en;
@@ -509,6 +515,12 @@ const ar: Record<Key, string> = {
   shiftClickHint: 'انقر كلمة لتختار شكلها، وShift+نقر لتحديد عدة كلمات.',
   keyServicesTitle: 'خدمات أخرى',
   keyServicesHint: 'مفاتيح لميزات غير الأصوات: Anthropic لتشكيل Claude.',
+  notDownloaded: 'غير منزَّل',
+  quranLeftAlone: 'وُجد قرآن في {n} مواضع فتُرك دون تشكيل. استخدم «ابحث عن القرآن في الأسطر» لتعليمه.',
+  downloadModel: 'نزّل النموذج (5 ميغابايت)',
+  modelDownloaded: 'نُزّل نموذج التشكيل المحلي',
+  localEngineHint:
+    'يعمل على هذا الجهاز: مجاني وبلا إنترنت، وبضع أجزاء من الثانية لكل سطر. مناسب كتمريرة أولى؛ راجع أواخر الكلمات، أو قارنه بـClaude أو Gemini. النموذج: rawi-ensemble (Apache-2.0).',
 };
 
 export const DICT: Record<Lang, Record<Key, string>> = { en, ar };

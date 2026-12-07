@@ -17,6 +17,7 @@ const HELP = `Rawi Studio CLI
   rawi tashkeel <project> [--engine claude|gemini] [--model id] [--keys a,b] [--missing] [--apply]
                 [--context "a story for children"]   diacritize Arabic lines (candidates; --apply uses them)
   rawi tashkeel-show <project> <key>         word by word: chosen form, locks, Quran spans, candidates
+  rawi tashkeel-model [status|download]      local engine (rawi-local): free, offline, ~5 MB model
   rawi quran download                        fetch the verified Uthmani text (once)
   rawi quran suggest <project> [--keys a,b]  Quran passages not yet marked as spans
   rawi quran set <project> <key> <from> <to> <ref>   e.g. ... greeting 2 7 1:2-3
@@ -125,7 +126,17 @@ async function main(argv: string[]) {
         onProgress: (d, t) => process.stderr.write(`\r${d}/${t}`),
       });
       process.stderr.write('\n');
-      return print(r.map((x) => `${x.key}\t${x.error ?? `${x.changed} changed, ${x.rejected} rejected`}`).join('\n'));
+      const quran = (x: core.TashkeelRunResult) =>
+        x.quranUnmarked ? `; Quran left alone (${x.quranUnmarked}): mark it with "rawi quran suggest"` : '';
+      return print(
+        r.map((x) => `${x.key}\t${x.error ?? `${x.changed} changed, ${x.rejected} rejected${quran(x)}`}`).join('\n'),
+      );
+    }
+    case 'tashkeel-model': {
+      if (pos[0] === 'download')
+        await core.downloadLocalModel((d, t) => process.stderr.write(`\r${Math.round((d / (t || 1)) * 100)}%`));
+      process.stderr.write('\n');
+      return print(core.localModelStatus());
     }
     case 'tashkeel-show': {
       const t = core.byKey.get(pos[0] ?? '', pos[1] ?? '');

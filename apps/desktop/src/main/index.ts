@@ -75,6 +75,11 @@ const api = {
   editTashkeelWords: (lineId: string, edits: core.WordEdit[]) => core.editTashkeelWords(lineId, edits),
   applyCandidate: (lineId: string, engine: string) => core.applyCandidate(lineId, engine),
   clearTashkeel: (lineId: string) => core.clearTashkeel(lineId),
+  localModelStatus: () => core.localModelStatus(),
+  downloadLocalModel: (jobId: string) =>
+    core.downloadLocalModel((done, total) =>
+      win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: '' } }),
+    ),
   quranAvailable: () => core.quranAvailable(),
   downloadQuran: () => core.downloadQuran(),
   suggestQuranSpans: (id: string, keys?: string[]) => core.suggestQuranSpans(id, keys),

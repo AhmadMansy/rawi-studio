@@ -51,9 +51,10 @@ revision counter and refreshes when Claude or the CLI changes a project.
 
 | #       | Scope                                                                                                                                                                                                                                                                                         | Status                                                                                                                     |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 23), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
+| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 24), CLI, bilingual desktop UI, several keys per provider with automatic failover | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
 | **M1a** | Tashkeel with LLMs (Claude, Gemini), each result kept per line, side-by-side comparison, per-word picker, word locks; Quran spans from the verified Uthmani text (Tanzil) with detection of Quran in ordinary spelling                                                                        | **Done** (engine calls checked with mocks only: no keys on the machine)                                                    |
-| **M1b** | Local ONNX tashkeel engine(s) and cloud tashkeel APIs, behind the same engine interface                                                                                                                                                                                                       | Next                                                                                                                       |
+| **M1b** | Local tashkeel: rawi-ensemble (Apache-2.0, 5 MB int8 ONNX, pinned and checksum-checked) on onnxruntime-node, free and offline; every engine leaves Quran it detects alone even when unmarked                                                                                                  | **Done**                                                                                                                   |
+| **M1c** | Cloud tashkeel APIs, behind the same engine interface                                                                                                                                                                                                                                         | Later                                                                                                                      |
 | **M2a** | Providers: Azure Speech, Google Cloud TTS, OpenAI, Amazon Polly, Cartesia, Fish Audio, MiniMax, Voxarium (local); export presets for web, mobile, Unity, Godot                                                                                                                                | **Done** (request shapes checked against each provider's docs and their live bad-key replies; real generation not yet run) |
 | **M2b** | Voice library with favorites and previews across providers; voice presets; whole-project provider switch; Azure SSML phonemes from the lexicon                                                                                                                                                | After M1                                                                                                                   |
 | **M3**  | QA: transcribe takes back (STT) and flag mismatches, duration/clipping/silence checks, review queue; waveform with words; forced alignment for providers without timestamps                                                                                                                   |                                                                                                                            |
@@ -77,12 +78,18 @@ and pick from; "apply" puts them into the unlocked words. Editing the tashkeel s
 read back word by word; if its letters no longer match the text it stays as typed (free-form).
 Changing a line's text drops its word choices and engine results.
 
+Engines: rawi-ensemble runs locally (onnxruntime-node; the model is downloaded once from Hugging
+Face, pinned to a revision and checked by SHA-256) and is the default; Claude and Gemini need keys.
+The local model gives harakat, shadda, sukun, tanween and the dagger alef; hamza and madda stay as
+written. When the verified Quran text is downloaded, Quran found in a line is left alone by every
+engine even before it is marked as a span, and the run reports it.
+
 ## MCP tools
 
 `list_providers`, `list_models`, `list_voices`, `list_projects`, `create_project`, `update_project`,
 `import_script`, `upsert_lines`, `get_lines`, `delete_lines`, `lexicon`, `estimate`, `generate`,
 `list_takes`, `approve_take`, `import_audio_folder`, `export`, `usage`, `tashkeel`,
-`list_tashkeel_engines`, `get_tashkeel`, `edit_tashkeel`, `quran_spans`; prompt `voice_app_strings`.
+`list_tashkeel_engines`, `local_tashkeel_model`, `get_tashkeel`, `edit_tashkeel`, `quran_spans`; prompt `voice_app_strings`.
 
 Guardrails: per-call and per-day character limits for MCP (Settings), projects can be hidden from
 MCP, keys are never returned.

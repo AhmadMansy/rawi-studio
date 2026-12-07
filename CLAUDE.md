@@ -18,7 +18,8 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
 
 - `packages/core/src` — engine. `engine.ts` (projects, lines, takes, lexicon, generate, export),
   `providers/` (one adapter per provider + `types.ts`; `anthropic.ts` is a key service, not a voice),
-  `tashkeel.ts` (engines, word-by-word doc, locks, Quran spans), `quran.ts` (verified text, detection),
+  `tashkeel.ts` (engines, word-by-word doc, locks, Quran spans), `tashkeel-local.ts` (rawi-ensemble ONNX,
+  pinned files + SHA-256, lazy `onnxruntime-node`), `quran.ts` (verified text, detection),
   `arabic.ts` (pure helpers, also used by the renderer via `@rawi/core/arabic`), `importers.ts`, `audio.ts`, `db.ts`
   (migrations array; append, never edit old ones), `secrets.ts`.
 - `packages/cli/src` — `cli.ts` (commands) and `mcp.ts` (MCP server). Run directly with Node's type
@@ -51,6 +52,10 @@ RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
   any word whose letters changed. Keys go through the same rotation (`keyProvider` names whose keys).
   A service that only holds keys (like Anthropic) goes in `KEY_SERVICES` so Settings shows it.
 - Claude calls use the official `@anthropic-ai/sdk`, not raw fetch.
+- `onnxruntime-node` is a dependency of both core and the desktop app (so electron-vite keeps it
+  external) and is imported lazily. Its install script only fetches optional CUDA files and is not
+  allowed to run (`pnpm-workspace.yaml`). Model files are downloaded at runtime, never committed.
+- `RAWI_TEST_MODEL_DIR=<folder with rawi_ensemble.int8.onnx + vocab.json>` runs the real-model test.
 - Adding a provider: implement `Provider` in `packages/core/src/providers/<id>.ts` (set `envVar`,
   `keyUrl`, `keyFormat` for multi-part keys, `needsKey: false` for local engines, `emotions` if it
   has named styles) and register it in `providers/index.ts`. Use the helpers in `providers/http.ts`

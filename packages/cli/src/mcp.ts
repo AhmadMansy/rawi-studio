@@ -319,7 +319,7 @@ export async function runMcp(): Promise<void> {
     'tashkeel',
     {
       description:
-        'Diacritize Arabic lines with an engine (claude or gemini; see list_tashkeel_engines). Each result is kept as a candidate per line; with apply=true it also replaces the unlocked words of the line (this drops the approval of changed lines). Words whose letters an engine changed are rejected. Quran spans are never sent to an engine. Costs API tokens; capped by the MCP per-call limit.',
+        'Diacritize Arabic lines with an engine (claude or gemini; see list_tashkeel_engines). Each result is kept as a candidate per line; with apply=true it also replaces the unlocked words of the line (this drops the approval of changed lines). Words whose letters an engine changed are rejected. Quran spans, and Quran found but not yet marked (reported as quranUnmarked), are never sent to an engine. Costs API tokens; capped by the MCP per-call limit.',
       inputSchema: {
         project: projectArg,
         engine: z.string().describe('claude | gemini'),
@@ -335,8 +335,25 @@ export async function runMcp(): Promise<void> {
 
   server.registerTool(
     'list_tashkeel_engines',
-    { description: 'Tashkeel engines, their models and whether a key is set (never the key).', inputSchema: {} },
+    {
+      description:
+        'Tashkeel engines, their models, whether a key is set (never the key) and, for the local engine (rawi-local, free and offline), whether its model is downloaded.',
+      inputSchema: {},
+    },
     wrap(() => core.listTashkeelEngines()),
+  );
+
+  server.registerTool(
+    'local_tashkeel_model',
+    {
+      description:
+        'The local tashkeel model (rawi-ensemble, Apache-2.0, about 5 MB, checked by SHA-256). action "status" or "download" (once, needed before using the rawi-local engine).',
+      inputSchema: { action: z.enum(['status', 'download']) },
+    },
+    wrap(async ({ action }) => {
+      if (action === 'download') await core.downloadLocalModel();
+      return core.localModelStatus();
+    }),
   );
 
   server.registerTool(

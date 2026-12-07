@@ -14,8 +14,9 @@ type Suggestion = Awaited<ReturnType<typeof api.suggestQuranSpans>>[number];
 export function TashkeelTab({ project, lines, reload }: { project: Project; lines: Line[]; reload: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
-  const [engines] = useLoad(() => api.tashkeelEngines(), []);
-  const [engineId, setEngineId] = useState('claude');
+  const [engines, reloadEngines] = useLoad(() => api.tashkeelEngines(), []);
+  // The local engine is free and offline, so it is the default.
+  const [engineId, setEngineId] = useState('rawi-local');
   const [model, setModel] = useState('');
   const [context, setContext] = useState('');
   const [onlyMissing, setOnlyMissing] = useState(true);
@@ -40,6 +41,19 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
     });
   }, [jobId]);
 
+  const download = async () => {
+    const id = `model:${Date.now()}`;
+    setJob({ id, done: 0, total: 1 });
+    try {
+      await api.downloadLocalModel(id);
+      toast(t('modelDownloaded'));
+    } catch (e) {
+      toast(cleanError(e), 'error');
+    }
+    setJob(null);
+    reloadEngines();
+  };
+
   const run = async () => {
     if (!engine) return;
     if (!engine.hasKey) return toast(t('needsKey', { name: engine.label }), 'error');
@@ -56,6 +70,8 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
       const failed = r.filter((x) => x.error);
       const sum = (k: 'changed' | 'rejected') => r.reduce((a, x) => a + x[k], 0);
       toast(t('tashkeelDone', { n: r.length - failed.length, changed: sum('changed'), rejected: sum('rejected') }));
+      const quran = r.reduce((a, x) => a + (x.quranUnmarked ?? 0), 0);
+      if (quran) toast(t('quranLeftAlone', { n: quran }), 'info');
       if (failed.length) toast(t('tashkeelFailed', { n: failed.length, error: failed[0]?.error ?? '' }), 'error');
     } catch (e) {
       toast(cleanError(e), 'error');
@@ -74,7 +90,7 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
               {engines?.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.label}
-                  {e.hasKey ? '' : ` (${t('keyMissing')})`}
+                  {!e.hasKey ? ` (${t('keyMissing')})` : !e.ready ? ` (${t('notDownloaded')})` : ''}
                 </option>
               ))}
             </select>
@@ -105,6 +121,10 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
           <span className="grow" />
           {job ? (
             <progress value={job.done} max={job.total || 1} />
+          ) : engine && !engine.ready ? (
+            <button type="button" className="primary" onClick={download}>
+              {t('downloadModel')}
+            </button>
           ) : (
             <button type="button" className="primary" disabled={!targets.length} onClick={run}>
               {t('diacritize', { n: targets.length })}
@@ -112,6 +132,7 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
           )}
         </div>
         <p className="small muted">{t('applyHint')}</p>
+        {engine?.local && <p className="small muted">{t('localEngineHint')}</p>}
       </section>
 
       <QuranPanel project={project} onChanged={() => setTick((n) => n + 1)} reload={reload} />
