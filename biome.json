@@ -1,7 +1,18 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
-    "includes": ["**", "!**/node_modules", "!**/out", "!**/dist", "!**/release"]
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/out",
+      "!**/dist",
+      "!**/release",
+      "!**/build",
+      "!**/.react-router",
+      "!**/.wrangler",
+      "!**/worker-configuration.d.ts",
+      "!**/drizzle/meta"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

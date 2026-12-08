@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local dev (never commit .dev.vars).
+PUBLISH_TOKEN=local-dev-publish-token-0123456789
+BETTER_AUTH_SECRET=change-me-to-32-random-characters-or-more
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+TURNSTILE_SECRET=
+PUBLIC_URL=http://localhost:5173

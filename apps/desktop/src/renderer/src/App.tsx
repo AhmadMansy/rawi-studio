@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Project } from './api.ts';
+import { CrowdTab } from './CrowdTab.tsx';
 import { ExportTab, ProjectTab } from './ExportTab.tsx';
 import { ImportTab } from './ImportTab.tsx';
 import { I18n, type Lang, makeT, useI18n } from './i18n.ts';
 import { LexiconTab } from './LexiconTab.tsx';
 import { LibraryView } from './LibraryView.tsx';
+import { ReviewTab } from './ReviewTab.tsx';
 import { ScriptTab } from './ScriptTab.tsx';
 import { SettingsView } from './SettingsView.tsx';
 import { TashkeelTab } from './TashkeelTab.tsx';
@@ -173,7 +175,7 @@ function Shell() {
   );
 }
 
-type Tab = 'script' | 'tashkeel' | 'voice' | 'import' | 'lexicon' | 'export' | 'project';
+type Tab = 'script' | 'tashkeel' | 'voice' | 'review' | 'import' | 'lexicon' | 'export' | 'crowd' | 'project';
 
 function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () => void; onDeleted: () => void }) {
   const { t } = useI18n();
@@ -216,8 +218,10 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
     ['tashkeel', t('tabTashkeel')],
     ['voice', t('tabVoice')],
     ['import', t('tabImport')],
+    ['review', t('tabReview')],
     ['lexicon', t('tabLexicon')],
     ['export', t('tabExport')],
+    ['crowd', t('tabCrowd')],
     ['project', t('tabProject')],
   ];
 
@@ -258,8 +262,10 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
           }}
         />
       )}
+      {tab === 'review' && <ReviewTab project={project} reload={reload} />}
       {tab === 'lexicon' && <LexiconTab project={project} />}
       {tab === 'export' && <ExportTab project={project} onSaved={reload} />}
+      {tab === 'crowd' && <CrowdTab project={project} reload={reload} />}
       {tab === 'project' && <ProjectTab project={project} onSaved={reload} onDeleted={onDeleted} />}
     </div>
   );

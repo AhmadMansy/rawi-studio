@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
-    "./arabic": "./src/arabic.ts"
+    "./arabic": "./src/arabic.ts",
+    "./crowd-protocol": "./src/crowd-protocol.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

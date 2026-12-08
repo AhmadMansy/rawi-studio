@@ -65,6 +65,26 @@ const api = {
 
   /* Tashkeel: engines, word-by-word choices, Quran spans. */
   tashkeelEngines: () => core.listTashkeelEngines(),
+  sttEngines: () => core.listSttEngines(),
+  checkTakes: (jobId: string, id: string, o: Omit<core.CheckOptions, 'source' | 'onProgress'>) =>
+    core.checkTakes(id, {
+      ...o,
+      source: 'ui',
+      onProgress: (done, total, last) => win?.webContents.send('rawi:progress', { jobId, done, total, last }),
+    }),
+  reviewQueue: (id: string, filter?: 'all' | 'flagged' | 'unchecked') => core.reviewQueue(id, filter),
+
+  /* Crowd validation (crowd.ts): publish to a volunteer page and read the votes back. */
+  crowdStatus: (id: string) => core.crowdStatus(id),
+  setCrowdLink: (id: string, input: core.CrowdLinkInput) => core.setCrowdLink(id, input),
+  removeCrowdLink: (id: string) => core.removeCrowdLink(id),
+  publishCrowd: (jobId: string, id: string) =>
+    core.publishCrowd(id, {
+      onProgress: (done, total) => win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: '' } }),
+    }),
+  pullCrowd: (id: string, approve: boolean) => core.pullCrowd(id, { approveVerified: approve }),
+  applyCrowdText: (id: string, key: string) => core.applyCrowdText(id, key),
+  waveform: (takeId: string, points?: number) => core.waveform(takeId, points),
   lineTashkeel: (lineId: string) => core.lineTashkeel(lineId),
   runTashkeel: async (jobId: string, id: string, o: Omit<core.TashkeelRunOptions, 'source' | 'onProgress'>) =>
     core.runTashkeel(id, {

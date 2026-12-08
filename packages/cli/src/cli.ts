@@ -14,6 +14,9 @@ const HELP = `Rawi Studio CLI
   rawi estimate <project> [--keys a,b] [--missing]
   rawi generate <project> [--keys a,b] [--missing] [--force] [--approve]
   rawi export <project> [--dir <folder>]
+  rawi check <project> [--keys a,b] [--all] [--stt elevenlabs|openai] [--model m] [--force]
+                                             QA: audio checks (free); --stt also hears takes back (paid)
+  rawi review <project> [--flagged|--unchecked]   lines waiting for a decision, doubtful first
   rawi tashkeel <project> [--engine claude|gemini] [--model id] [--keys a,b] [--missing] [--apply]
                 [--context "a story for children"]   diacritize Arabic lines (candidates; --apply uses them)
   rawi tashkeel-show <project> <key>         word by word: chosen form, locks, Quran spans, candidates
@@ -38,6 +41,14 @@ const HELP = `Rawi Studio CLI
   rawi key test <provider> [key-id]
   rawi key remove <key-id>
   rawi local [voxarium] [status|start|download]   local engine: check, start, or fetch its installer
+  rawi crowd link <project> --server <url> [--slug s] [--title "…"] [--description "…"]
+                  [--source <project>] [--source-lang ar] [--approvals 3] [--closed|--open]
+                                             where volunteers check this project (crowd page)
+  rawi crowd publish <project> [--keys a,b]  send text + audio to the crowd page
+  rawi crowd pull <project> [--approve]      read votes back; winning recordings become takes
+  rawi crowd status <project>                last results, without calling the page
+  rawi crowd apply <project> <key>           use the crowd's text fix for a line
+  rawi crowd unlink <project>
   rawi usage
 `;
 
@@ -126,6 +137,40 @@ async function main(argv: string[]) {
       const dir = flag(args, 'dir');
       const r = await core.exportProject(pos[0] ?? '', dir ? { dir } : {});
       return print({ dir: r.dir, written: r.written.length, skipped: r.skipped.length, manifest: r.manifest });
+    }
+    case 'check': {
+      const stt = flag(args, 'stt');
+      const r = await core.checkTakes(pos[0] ?? '', {
+        keys: list(flag(args, 'keys')),
+        which: has(args, 'all') ? 'all' : 'latest',
+        stt: stt ? { engine: stt, model: flag(args, 'model') } : undefined,
+        force: has(args, 'force'),
+        source: 'cli',
+        onProgress: (d, t) => process.stderr.write(`\r${d}/${t}`),
+      });
+      process.stderr.write('\n');
+      const bad = r.filter((x) => x.flags.length || x.error);
+      return print(
+        [
+          ...bad.map(
+            (x) =>
+              `${x.key}\t${x.error ?? x.flags.join(', ')}${x.score !== undefined ? `  (heard ${Math.round(x.score * 100)}%)` : ''}`,
+          ),
+          `${r.length} checked, ${bad.length} need a look.`,
+        ].join('\n'),
+      );
+    }
+    case 'review': {
+      const filter = has(args, 'flagged') ? 'flagged' : has(args, 'unchecked') ? 'unchecked' : 'all';
+      const q = core.reviewQueue(pos[0] ?? '', filter);
+      return print(
+        q
+          .map((x) => {
+            const heard = x.take.qa?.stt;
+            return `${x.key.padEnd(20)} ${x.flags.length ? x.flags.join(', ') : x.checked ? 'ok' : 'not checked'}${heard ? `  heard: ${heard.text}` : ''}`;
+          })
+          .join('\n') || 'Nothing waiting for review.',
+      );
     }
     case 'tashkeel': {
       const project = pos[0];
@@ -364,6 +409,59 @@ async function main(argv: string[]) {
       }
       const s = await l.status();
       return print({ ...s, downloadPage: s.state === 'missing' ? l.downloadPage : undefined });
+    }
+    case 'crowd': {
+      const [sub, project = '', key] = pos;
+      if (!project) throw new Error('rawi crowd link|publish|pull|status|apply|unlink <project>');
+      switch (sub) {
+        case 'link': {
+          const open = has(args, 'closed') ? false : has(args, 'open') ? true : undefined;
+          const approvals = flag(args, 'approvals');
+          return print(
+            core.setCrowdLink(project, {
+              server: flag(args, 'server'),
+              slug: flag(args, 'slug'),
+              title: flag(args, 'title'),
+              description: flag(args, 'description'),
+              sourceProject: flag(args, 'source'),
+              sourceLang: flag(args, 'source-lang'),
+              approvals: approvals ? Number(approvals) : undefined,
+              open,
+            }),
+          );
+        }
+        case 'publish':
+          return print(await core.publishCrowd(project, { keys: list(flag(args, 'keys')) }));
+        case 'pull': {
+          const r = await core.pullCrowd(project, { approveVerified: has(args, 'approve') });
+          return print({ url: r.url, totals: r.totals, imported: r.imported, approved: r.approved });
+        }
+        case 'status': {
+          const s = core.crowdStatus(project);
+          return print(
+            [
+              s.url ? `${s.url}` : 'Not published.',
+              `items ${s.totals.items} · verified ${s.totals.verified} · needs a fix ${s.totals.disputed} · open ${s.totals.open}`,
+              ...s.lines
+                .filter((l) => l.textFix || l.audioFix || l.status === 'disputed')
+                .map(
+                  (l) =>
+                    `${l.key.padEnd(20)} ${l.status}${l.textFix ? `  text fix (${l.textFix.score}${l.textFix.verified ? ', verified' : ''}): ${l.textFix.text}` : ''}${l.audioFix ? `  recording by ${l.audioFix.by ?? 'a volunteer'} (${l.audioFix.score})${l.audioFix.takeId ? ' imported' : ''}` : ''}`,
+                ),
+            ].join('\n'),
+          );
+        }
+        case 'apply': {
+          if (!key) throw new Error('rawi crowd apply <project> <key>');
+          const l = core.applyCrowdText(project, key);
+          return print(`${l.key}: ${l.text}`);
+        }
+        case 'unlink':
+          core.removeCrowdLink(project);
+          return print('Unlinked (nothing was removed from the crowd page).');
+        default:
+          throw new Error('rawi crowd link|publish|pull|status|apply|unlink <project>');
+      }
     }
     case 'usage':
       return print({ today: core.usageToday(), last30Days: core.usageSummary(30) });

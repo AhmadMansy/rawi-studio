@@ -26,6 +26,10 @@ export interface AppSettings {
   pricing: Record<string, number>;
   concurrency: number;
   uiLanguage: 'ar' | 'en';
+  /** A transcript that matches less of the script than this (0–1) is flagged. */
+  'qa.minScore': number;
+  /** Speech-to-text over MCP: most seconds of audio per call. */
+  'mcp.maxSttSecondsPerCall': number;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -34,6 +38,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   pricing: {},
   concurrency: 3,
   uiLanguage: 'ar',
+  'qa.minScore': 0.85,
+  'mcp.maxSttSecondsPerCall': 600,
 };
 
 export function getAppSettings(): AppSettings {
@@ -467,6 +473,7 @@ const toTake = (r: Row): Take => ({
   timings: r.timings ? JSON.parse(r.timings as string) : null,
   source: r.source as string,
   createdAt: r.created_at as number,
+  qa: r.qa ? JSON.parse(r.qa as string) : null,
 });
 
 export function listTakes(lineId: string): Take[] {

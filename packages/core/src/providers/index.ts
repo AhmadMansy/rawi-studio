@@ -1,6 +1,7 @@
 import { anthropicKeys, type KeyService } from './anthropic.ts';
 import { azure } from './azure.ts';
 import { cartesia } from './cartesia.ts';
+import { crowdKeys } from './crowd.ts';
 import { elevenlabs } from './elevenlabs.ts';
 import { fish } from './fish.ts';
 import { gemini } from './gemini.ts';
@@ -26,7 +27,7 @@ export const PROVIDERS: Provider[] = [
 ];
 
 /** Services that only hold API keys for other features (Claude tashkeel), not voices. */
-export const KEY_SERVICES: KeyService[] = [anthropicKeys];
+export const KEY_SERVICES: KeyService[] = [anthropicKeys, crowdKeys];
 
 /** A TTS provider or a key service: anything that has keys in Settings. */
 export function keyOwner(id: string): { id: string; label: string; envVar?: string; needsKey?: boolean } {

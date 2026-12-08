@@ -1,0 +1,39 @@
+// Rawi Crowd: the volunteer page. One Worker (React Router SSR + JSON API), D1 for data, R2 for audio.
+// Deploy your own copy: create the D1 database and R2 bucket, put their names/ids below, set the vars,
+// add the secrets (see README.md), then `pnpm db:migrate && pnpm deploy`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rawi-crowd",
+  "compatibility_date": "2026-12-01",
+  "main": "./workers/app.ts",
+  "observability": { "enabled": true },
+  "upload_source_maps": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rawi-crowd",
+      // From `wrangler d1 create rawi-crowd`. Local dev works with any value.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "r2_buckets": [{ "binding": "AUDIO", "bucket_name": "rawi-crowd-audio" }],
+  "vars": {
+    // Public address of the page, without a trailing slash (used for sign-in callbacks and audio URLs).
+    "PUBLIC_URL": "http://localhost:5173",
+    "SITE_NAME": "Rawi Crowd",
+    // Who receives the licence to contributions, shown on the terms page.
+    "PUBLISHER_NAME": "the publisher",
+    "PUBLISHER_URL": "",
+    "CONTACT_EMAIL": "",
+    // Comma-separated emails that may hide contributions and block accounts at /admin.
+    "ADMIN_EMAILS": "",
+    // Cloudflare Turnstile site key (public). Empty in local dev: anonymous voting then needs no check.
+    "TURNSTILE_SITE_KEY": ""
+  }
+  // Secrets (wrangler secret put NAME; locally in .dev.vars):
+  //   PUBLISH_TOKEN         the token Rawi Studio sends to publish and read results (24+ characters)
+  //   BETTER_AUTH_SECRET    random 32+ characters; signs sessions and anonymous voter cookies
+  //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   Google sign-in (OAuth client, web application)
+  //   TURNSTILE_SECRET      Turnstile secret key
+}

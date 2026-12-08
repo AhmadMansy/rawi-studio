@@ -567,6 +567,59 @@ export async function runMcp(): Promise<void> {
   );
 
   server.registerTool(
+    'check_takes',
+    {
+      description:
+        'QA for takes (the approved take of each line, else its newest; which=all for every take). Audio checks are free and local: empty, clipping, quiet, leading/trailing silence, long pauses, too fast/slow against the project. With stt, the take is also heard back and compared with the text it was made from (flag "mismatch" under the score set in Settings); engines: elevenlabs (scribe_v2, word timings), openai (gpt-transcribe; whisper-1 has word timings). Word timings from the transcript are kept for takes whose provider gave none. Speech-to-text is paid and limited per MCP call in seconds; a take already heard by the same engine and model is not sent again unless force.',
+      inputSchema: {
+        project: projectArg,
+        keys: z.array(z.string()).optional(),
+        which: z.enum(['latest', 'all']).optional(),
+        stt: z.enum(['elevenlabs', 'openai']).optional(),
+        model: z.string().optional(),
+        force: z.boolean().optional(),
+      },
+    },
+    wrap(async ({ project, keys, which, stt, model, force }) =>
+      core.checkTakes(shared(project).id, {
+        keys,
+        which,
+        stt: stt ? { engine: stt, model } : undefined,
+        force,
+        source: 'mcp',
+      }),
+    ),
+  );
+
+  server.registerTool(
+    'review_queue',
+    {
+      description:
+        'Lines waiting for a decision: not yet approved, or approved with a flagged take. Flagged first, then unchecked (run check_takes), then clean. Each item has the take, its flags and, if heard back, the transcript and the script words missed. Approve with approve_take; regenerate with generate force=true.',
+      inputSchema: { project: projectArg, filter: z.enum(['all', 'flagged', 'unchecked']).optional() },
+    },
+    wrap(({ project, filter }) =>
+      core
+        .reviewQueue(shared(project).id, filter)
+        .slice(0, 200)
+        .map((x) => ({
+          key: x.key,
+          text: x.tashkeel || x.text,
+          status: x.status,
+          takeId: x.take.id,
+          provider: x.take.provider,
+          voice: x.take.voice,
+          durationMs: x.take.durationMs,
+          flags: x.flags,
+          checked: x.checked,
+          heard: x.take.qa?.stt
+            ? { text: x.take.qa.stt.text, score: x.take.qa.stt.score, missing: x.take.qa.stt.missing }
+            : undefined,
+        })),
+    ),
+  );
+
+  server.registerTool(
     'import_audio_folder',
     {
       description:
@@ -612,6 +665,54 @@ export async function runMcp(): Promise<void> {
     }),
   );
 
+  server.registerTool(
+    'crowd',
+    {
+      description:
+        'Crowd validation: volunteers who know the language check a project on a Rawi Crowd page (vote on the text/translation and the audio, suggest better text, record their own take). status: the last results read back (no network). link: set where the project is published (server URL, slug, title, source project whose same-key lines hold the original text, approvals needed, open). publish: send every line with text and its approved (else newest) take; only new audio is uploaded. Publishing makes the text and audio public on that page, so only publish when the user asked. pull: read the votes back; winning volunteer recordings become takes (provider "crowd"); approve=true also approves the take of lines whose audio the crowd verified. apply_text: use the crowd\'s winning text for one line (drops its tashkeel and approval). The publish token is set in the app (Settings) and is never returned.',
+      inputSchema: {
+        project: projectArg,
+        action: z.enum(['status', 'link', 'publish', 'pull', 'apply_text']),
+        server: z.string().optional().describe('link: crowd page address, e.g. https://example.com/contribute'),
+        slug: z.string().optional(),
+        title: z.string().optional(),
+        description: z.string().optional(),
+        sourceProject: z.string().optional().describe('link: project holding the original-language lines (same keys)'),
+        approvals: z.number().int().min(1).max(50).optional(),
+        open: z.boolean().optional(),
+        keys: z.array(z.string()).optional().describe('publish: only these lines (nothing is removed)'),
+        key: z.string().optional().describe('apply_text: the line key'),
+        approve: z.boolean().optional(),
+      },
+    },
+    wrap(async (a) => {
+      const p = shared(a.project);
+      switch (a.action) {
+        case 'status':
+          return core.crowdStatus(p.id);
+        case 'link':
+          return core.setCrowdLink(p.id, {
+            server: a.server,
+            slug: a.slug,
+            title: a.title,
+            description: a.description,
+            sourceProject: a.sourceProject,
+            approvals: a.approvals,
+            open: a.open,
+          });
+        case 'publish':
+          return core.publishCrowd(p.id, { keys: a.keys });
+        case 'pull': {
+          const r = await core.pullCrowd(p.id, { approveVerified: a.approve });
+          return { url: r.url, totals: r.totals, imported: r.imported, approved: r.approved, lines: r.lines };
+        }
+        case 'apply_text':
+          if (!a.key) throw new Error('Give the line key.');
+          return core.applyCrowdText(p.id, a.key);
+      }
+    }),
+  );
+
   server.registerPrompt(
     'voice_game_dialogue',
     {
@@ -647,7 +748,7 @@ export async function runMcp(): Promise<void> {
           role: 'user',
           content: {
             type: 'text',
-            text: `Using the rawi-studio tools: import ${file} into the project "${project}" (import_script), pick voices (voice_library list/apply, or switch_provider to move the project to another provider), mark Quran passages with quran_spans (suggest, then set the ones that are right), diacritize the Arabic lines that lack tashkeel with the tashkeel tool (apply=true) and spot-check a few with get_tashkeel, run estimate, then generate only missing lines, and export. Report what changed.`,
+            text: `Using the rawi-studio tools: import ${file} into the project "${project}" (import_script), pick voices (voice_library list/apply, or switch_provider to move the project to another provider), mark Quran passages with quran_spans (suggest, then set the ones that are right), diacritize the Arabic lines that lack tashkeel with the tashkeel tool (apply=true) and spot-check a few with get_tashkeel, run estimate, then generate only missing lines, run check_takes and look at review_queue (regenerate or approve the flagged ones), and export. Report what changed.`,
           },
         },
       ],

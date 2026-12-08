@@ -38,10 +38,12 @@ export type {
   ModelInfo,
   Project,
   ProjectSummary,
+  QaFlag,
   Take,
   VoiceInfo,
   VoicePreset,
   Voicing,
+  WordTiming,
 } from '@rawi/core';
 export { EXPORT_PRESETS } from '@rawi/core/types';
 

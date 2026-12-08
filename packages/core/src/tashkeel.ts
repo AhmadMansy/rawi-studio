@@ -262,7 +262,12 @@ export function listTashkeelEngines() {
 }
 
 /** Same key rotation as speech: try each key in order; a resting key is skipped. */
-async function withKeys<T>(engine: TashkeelEngine, model: string, fn: (key: string) => Promise<T>): Promise<T> {
+/** Shared by every keyed engine (tashkeel, speech-to-text). */
+export async function withKeys<T>(
+  engine: { label: string; keyProvider: string; needsKey?: boolean },
+  model: string,
+  fn: (key: string) => Promise<T>,
+): Promise<T> {
   if (engine.needsKey === false) return fn('');
   const keys = activeKeys(engine.keyProvider);
   if (!keys.length) throw new Error(`No API key for ${engine.label}. Add one in Settings → Providers.`);

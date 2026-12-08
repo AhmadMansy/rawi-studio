@@ -120,6 +120,28 @@ const MIGRATIONS: string[] = [
   );
   ALTER TABLE lexicon ADD COLUMN phoneme TEXT;
   `,
+  /* v5: QA results per take (audio checks, transcript, flags), and seconds for speech-to-text usage. */
+  `
+  ALTER TABLE takes ADD COLUMN qa TEXT;
+  ALTER TABLE usage ADD COLUMN seconds REAL;
+  `,
+  /* v6: crowd validation (crowd.ts): where a project is published, and the last results read back. */
+  `
+  CREATE TABLE crowd_links (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    server TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    source_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    source_lang TEXT,
+    approvals INTEGER NOT NULL DEFAULT 3,
+    open INTEGER NOT NULL DEFAULT 1,
+    published_at INTEGER,
+    pulled_at INTEGER,
+    results TEXT
+  );
+  `,
 ];
 
 let db: DatabaseSync | null = null;

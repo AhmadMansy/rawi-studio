@@ -854,3 +854,69 @@ table.compare th {
 .lexicon-form {
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
 }
+
+/* review */
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.review-text .missed {
+  text-decoration: underline wavy var(--danger, #d9534f);
+  text-underline-offset: 0.3em;
+}
+.waveform {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.wave-area {
+  position: relative;
+  flex: 1;
+  padding-block-end: 1.6rem;
+}
+.wave-area canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 72px;
+  cursor: pointer;
+}
+.wave-word {
+  position: absolute;
+  inset-block-end: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  background: none;
+  padding: 0 0.15rem;
+  font-size: 0.8rem;
+  color: var(--muted, inherit);
+}
+.wave-word.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.review-actions {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.6rem;
+}
+
+/* Crowd tab */
+.crowd-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.crowd-table td {
+  padding: 0.5rem;
+  border-block-end: 1px solid var(--line, #ddd);
+  vertical-align: top;
+}
+
+.crowd-comments {
+  margin: 0.25rem 0 0;
+  padding-inline-start: 1.1rem;
+}

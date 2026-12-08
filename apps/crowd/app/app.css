@@ -1,0 +1,1424 @@
+@import "@fontsource-variable/fraunces/full.css";
+@import "@fontsource-variable/instrument-sans/index.css";
+@import "@fontsource-variable/el-messiri/index.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-600.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-700.css";
+
+/*
+ * Look: paper, ink and crimson (the Sanabel Apps site). A deployment can restyle by overriding the tokens.
+ * Logical properties only: the page runs in Arabic (RTL) and English (LTR).
+ */
+:root {
+  --paper: #f6f0e4;
+  --paper-2: #ede3d0;
+  --paper-3: #e3d6bd;
+  --card: color-mix(in oklab, var(--paper) 55%, white);
+  --ink: #0d1a38;
+  --ink-2: #33405e;
+  --muted: #5b6377;
+  --navy: #0b2a6f;
+  --crimson: #b3141c;
+  --crimson-deep: #8e0f15;
+  --wheat: #e8a355;
+  --wheat-soft: #f3cf9c;
+  --ok: #1d6b4f;
+  --line: color-mix(in oklab, var(--ink) 14%, transparent);
+
+  --font-display: "Fraunces Variable", "El Messiri Variable", Georgia, serif;
+  --font-body: "Instrument Sans Variable", "IBM Plex Sans Arabic", system-ui, sans-serif;
+
+  --step--1: clamp(0.83rem, 0.8rem + 0.15vw, 0.9rem);
+  --step-0: clamp(1rem, 0.96rem + 0.2vw, 1.125rem);
+  --step-1: clamp(1.2rem, 1.1rem + 0.5vw, 1.45rem);
+  --step-2: clamp(1.5rem, 1.3rem + 1vw, 2.1rem);
+  --step-3: clamp(2rem, 1.6rem + 2vw, 3.2rem);
+  --step-4: clamp(2.4rem, 1.8rem + 3vw, 4.2rem);
+
+  --radius: 22px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  color-scheme: light;
+}
+
+:root:lang(ar) {
+  --step-3: clamp(1.8rem, 1.5rem + 1.6vw, 2.8rem);
+  --step-4: clamp(2.1rem, 1.6rem + 2.4vw, 3.4rem);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+* {
+  margin: 0;
+}
+
+html {
+  text-size-adjust: none;
+  overflow-x: clip;
+}
+
+body {
+  min-block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root:lang(ar) body {
+  line-height: 1.85;
+}
+
+/* Fine paper grain over everything. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  opacity: 0.32;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.35 0 0 0 0 0.28 0 0 0 0 0.18 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+img {
+  display: block;
+  max-inline-size: 100%;
+}
+
+a {
+  color: var(--navy);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+a:hover {
+  color: var(--crimson);
+}
+
+::selection {
+  background: var(--wheat);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--crimson);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 450;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  font-variation-settings:
+    "SOFT" 50,
+    "WONK" 0;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: var(--step-4);
+  margin-block: 0.25rem 1rem;
+}
+
+h2 {
+  font-size: var(--step-2);
+  margin-block: 2.5rem 1rem;
+}
+
+h3 {
+  font-size: var(--step-1);
+  line-height: 1.2;
+}
+
+:lang(ar) :is(h1, h2, h3) {
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+  font-family: var(--font-body);
+  font-size: var(--step--1);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--crimson);
+}
+
+.eyebrow::before {
+  content: "";
+  inline-size: 1.8em;
+  block-size: 1.5px;
+  background: currentColor;
+}
+
+:lang(ar) .eyebrow {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--step-0);
+}
+
+.lead {
+  font-size: var(--step-1);
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-inline-size: 42ch;
+}
+
+:root:lang(ar) .lead {
+  line-height: 1.8;
+}
+
+.label {
+  font-family: var(--font-body);
+  font-size: var(--step--1);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-block: 0 0.5rem;
+}
+
+:lang(ar) .label {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Directional glyphs point the reading direction. */
+.arrow {
+  display: inline-block;
+}
+
+[dir="rtl"] .arrow {
+  scale: -1 1;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ layout */
+
+.wrap {
+  inline-size: min(100% - 2 * clamp(1rem, 4vw, 2.5rem), 820px);
+  margin-inline: auto;
+  padding-block: clamp(1.5rem, 5vw, 3.5rem) 4rem;
+  flex: 1;
+}
+
+.top {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 10;
+  background: color-mix(in oklab, var(--paper) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-block-end: 1px solid var(--line);
+}
+
+.top-in {
+  inline-size: min(100% - 2 * clamp(1rem, 4vw, 2.5rem), 1100px);
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-block: 0.7rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-display);
+  font-size: var(--step-1);
+  font-weight: 500;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.brand .mark {
+  color: var(--crimson);
+}
+
+.nav {
+  gap: 0.25rem 1.1rem;
+  font-size: var(--step--1);
+  font-weight: 500;
+}
+
+.nav a {
+  color: var(--ink-2);
+  text-decoration: none;
+  padding-block: 0.3rem;
+  border-block-end: 1.5px solid transparent;
+}
+
+.nav a:hover,
+.nav a[aria-current="page"] {
+  color: var(--ink);
+  border-block-end-color: var(--crimson);
+}
+
+.lang-btn {
+  border: 1.5px solid var(--line);
+  background: none;
+  border-radius: 999px;
+  padding: 0.25rem 0.8rem;
+  min-block-size: 36px;
+  font-size: var(--step--1);
+  cursor: pointer;
+}
+
+.foot {
+  background: var(--ink);
+  color: color-mix(in oklab, var(--paper) 78%, transparent);
+  padding: 2.5rem 1rem;
+  text-align: center;
+}
+
+.foot a {
+  color: var(--paper);
+}
+
+.foot a:hover {
+  color: var(--wheat);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.row.between {
+  justify-content: space-between;
+}
+
+.row.end {
+  justify-content: flex-end;
+}
+
+.stack {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.grow {
+  flex: 1;
+}
+
+.small {
+  font-size: var(--step--1);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--crimson);
+}
+
+.notice {
+  color: var(--ok);
+}
+
+.crumbs {
+  color: var(--muted);
+}
+
+.crumbs a {
+  color: var(--muted);
+}
+
+/* -------------------------------------------------------------------- cards */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: clamp(1rem, 3vw, 1.6rem);
+  margin-block: 0 1.25rem;
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--ink) 6%, transparent);
+}
+
+.card > h2:first-child {
+  margin-block-start: 0;
+}
+
+/* ------------------------------------------------------------------ buttons */
+
+button,
+.button {
+  --bg: var(--card);
+  --fg: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-block-size: 44px;
+  padding: 0.55em 1.3em;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  text-decoration: none;
+  cursor: pointer;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    color 0.35s var(--ease-out),
+    border-color 0.35s var(--ease-out),
+    background-color 0.35s var(--ease-out);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Primary: ink pill; crimson sweeps up on hover (as on the site). */
+button.primary,
+.button.primary {
+  --bg: var(--ink);
+  --fg: var(--paper);
+  border-color: var(--ink);
+}
+
+:is(button, .button).primary::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--crimson);
+  border-radius: inherit;
+  transform: translateY(101%);
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.5s var(--ease-out);
+  }
+}
+
+:is(button, .button).primary:not(:disabled):hover {
+  border-color: var(--crimson);
+  color: #fff;
+}
+
+:is(button, .button).primary:not(:disabled):hover::before {
+  transform: translateY(0);
+}
+
+button.ghost,
+.button.ghost {
+  --bg: transparent;
+  border-color: color-mix(in oklab, var(--ink) 30%, transparent);
+}
+
+:is(button, .button).ghost:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+button.danger {
+  --fg: var(--crimson);
+  border-color: var(--crimson);
+}
+
+button.link {
+  border: 0;
+  background: none;
+  color: var(--navy);
+  padding: 0;
+  min-block-size: auto;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  overflow: visible;
+}
+
+/* Chips: filters (links with aria-current) and toggles (buttons with aria-pressed). */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-block: 0.75rem 1.25rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  min-block-size: 40px;
+  padding: 0.3em 1em;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--step--1);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.chip:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.chip:is([aria-current="true"], [aria-pressed="true"]) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.chip .n {
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------- forms */
+
+input,
+textarea,
+select {
+  font: inherit;
+  inline-size: 100%;
+  padding: 0.65rem 0.9rem;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--paper) 40%, white);
+  color: var(--ink);
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  border-color: var(--ink);
+}
+
+label {
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 500;
+}
+
+label.check {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  font-weight: 400;
+}
+
+label.check input {
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  margin-block-start: 0.3rem;
+  accent-color: var(--crimson);
+}
+
+fieldset {
+  border: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+form.inline {
+  display: inline;
+}
+
+/* -------------------------------------------------------------------- home */
+
+.hero {
+  padding-block: 1rem 1.5rem;
+}
+
+.hero h1 {
+  font-size: var(--step-4);
+  max-inline-size: 14ch;
+}
+
+:lang(ar) .hero h1 {
+  max-inline-size: 18ch;
+}
+
+.hero-stat {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-block-start: 1.5rem;
+  font-weight: 500;
+}
+
+.how-wrap {
+  margin-block: 1rem 0.5rem;
+}
+
+.how {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.75rem;
+  counter-reset: how;
+}
+
+.how li {
+  counter-increment: how;
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+  padding: 1rem 1.1rem;
+  border-radius: var(--radius);
+  background: var(--paper-2);
+}
+
+.how li::before {
+  content: counter(how, arabic-indic);
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  color: var(--crimson);
+  line-height: 1;
+}
+
+:root:lang(en) .how li::before {
+  content: counter(how);
+}
+
+.projects {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.project {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  transition:
+    border-color 0.35s var(--ease-out),
+    box-shadow 0.35s var(--ease-out);
+}
+
+.project:hover {
+  border-color: color-mix(in oklab, var(--ink) 35%, transparent);
+  box-shadow: 0 12px 30px -18px color-mix(in oklab, var(--ink) 45%, transparent);
+}
+
+.pair {
+  font-size: var(--step--1);
+  color: var(--crimson);
+  font-weight: 600;
+}
+
+.pair strong {
+  font-weight: 700;
+}
+
+/* Linear progress (native <progress>). */
+.meter {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.meter progress {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 8px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--paper-3);
+  overflow: hidden;
+  color: var(--crimson);
+}
+
+.meter progress::-webkit-progress-bar {
+  background: var(--paper-3);
+  border-radius: 99px;
+}
+
+.meter progress::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--wheat), var(--crimson));
+  border-radius: 99px;
+}
+
+.meter progress::-moz-progress-bar {
+  background: linear-gradient(90deg, var(--wheat), var(--crimson));
+  border-radius: 99px;
+}
+
+[dir="rtl"] .meter progress {
+  scale: -1 1;
+}
+
+/* Progress ring on a native <progress>: conic gradient clipped to the border. */
+@property --value {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.ring-wrap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+progress.ring {
+  --size: 3.4rem;
+  --thickness: 6px;
+  --track: var(--paper-3);
+  --fill: var(--crimson);
+  appearance: none;
+  inline-size: var(--size);
+  block-size: var(--size);
+  border-radius: 50%;
+  background: conic-gradient(var(--fill) calc(var(--value) * 1%), var(--track) 0);
+  background-origin: border-box;
+  background-clip: border-area;
+  border: var(--thickness) solid transparent;
+  transition: --value 0s ease-in-out;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition-duration: 0.6s;
+  }
+
+  @media (forced-colors: active) {
+    forced-color-adjust: none;
+    --fill: CanvasText;
+    --track: Canvas;
+  }
+}
+
+/* One rule per engine: an unknown pseudo-element would drop a combined rule. */
+progress.ring::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.ring::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+
+progress.ring::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.ring[value="100"] {
+  --fill: var(--ok);
+}
+
+@supports not (background-clip: border-area) {
+  progress.ring {
+    border: 0;
+    mask-image: radial-gradient(transparent calc(50% - var(--thickness)), black calc(50% - var(--thickness) + 0.5px));
+  }
+}
+
+.ring-text {
+  position: absolute;
+  font-family: var(--font-display);
+  font-size: var(--step--1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-stat progress.ring {
+  --size: 4.4rem;
+  --thickness: 7px;
+}
+
+/* -------------------------------------------------------------------- items */
+
+.task-head h1 {
+  display: grid;
+  gap: 0.2rem;
+  font-size: var(--step-3);
+  margin-block-end: 0.5rem;
+}
+
+.task-head h1:focus {
+  outline: none;
+}
+
+.task-head .key {
+  overflow-wrap: anywhere;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.15rem 0.7rem;
+  border-radius: 99px;
+  background: var(--paper-3);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.badge.verified {
+  background: var(--ok);
+  color: #fff;
+}
+
+.badge.disputed {
+  background: var(--crimson);
+  color: #fff;
+}
+
+.note {
+  background: color-mix(in oklab, var(--wheat-soft) 55%, var(--paper));
+  border-inline-start: 3px solid var(--wheat);
+  padding: 0.6rem 0.9rem;
+  border-radius: 12px;
+  margin-block-end: 1.25rem;
+}
+
+/* The source line reads like a pull quote. */
+.source {
+  margin-block: 0.5rem 1.5rem;
+  padding-inline-start: 1.2rem;
+  border-inline-start: 3px solid var(--crimson);
+}
+
+.quote {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.step h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: var(--step-1);
+}
+
+.step .num {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-body);
+  font-size: var(--step--1);
+  font-weight: 700;
+}
+
+.big {
+  font-size: var(--step-1);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.cands {
+  list-style: none;
+  padding: 0;
+  margin-block: 1rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.cands li {
+  display: grid;
+  gap: 0.4rem;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  padding: 0.9rem 1rem;
+  background: color-mix(in oklab, var(--paper) 50%, white);
+}
+
+.cands li.winning {
+  border-color: var(--ink);
+}
+
+.cands audio {
+  inline-size: 100%;
+}
+
+.origin {
+  font-size: var(--step--1);
+  color: var(--muted);
+}
+
+.origin.ai span {
+  color: var(--wheat);
+}
+
+.origin.volunteer span {
+  color: var(--crimson);
+}
+
+.votes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.vote .n {
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.vote.up.on {
+  --bg: var(--ok);
+  --fg: #fff;
+  border-color: var(--ok);
+}
+
+.vote.down.on {
+  --bg: var(--crimson);
+  --fg: #fff;
+  border-color: var(--crimson);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vote.on {
+    animation: pop 0.35s var(--ease-spring);
+  }
+}
+
+@keyframes pop {
+  from {
+    transform: scale(0.92);
+  }
+}
+
+.reasons {
+  margin-block-start: 0.25rem;
+}
+
+.reasons .chips {
+  margin-block: 0.35rem 0;
+}
+
+.reasons .chip:is([aria-pressed="true"]) {
+  background: var(--crimson);
+  border-color: var(--crimson);
+}
+
+.why {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.tag {
+  padding: 0.05rem 0.55rem;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--crimson) 10%, transparent);
+  color: var(--crimson-deep);
+}
+
+.contribute {
+  display: grid;
+  gap: 0.5rem;
+  margin-block-start: 0.25rem;
+}
+
+.gate {
+  padding: 0.7rem 0.9rem;
+  border-radius: 14px;
+  background: var(--paper-2);
+}
+
+.terms-gate {
+  padding: 1rem;
+  border-radius: 16px;
+  background: var(--paper-2);
+}
+
+.recorder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.recorder audio {
+  flex: 1;
+  min-inline-size: 200px;
+}
+
+/* Comments */
+.comments h2 .count {
+  font-family: var(--font-body);
+  font-size: var(--step--1);
+  color: var(--muted);
+}
+
+.thread {
+  list-style: none;
+  padding: 0;
+  margin-block: 0 1rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.thread li {
+  padding: 0.7rem 0.9rem;
+  border-radius: 16px;
+  background: var(--paper-2);
+}
+
+.thread .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: baseline;
+  color: var(--muted);
+}
+
+.thread .body {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Flow: next / skip, with the session goal. */
+.flow {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 5;
+  margin-inline: calc(-1 * clamp(0.5rem, 2vw, 1rem));
+  padding: 0.75rem clamp(0.5rem, 2vw, 1rem);
+  background: color-mix(in oklab, var(--paper) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border-block-start: 1px solid var(--line);
+}
+
+.flow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.goal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  line-height: 1.3;
+}
+
+.goal progress.ring {
+  --size: 2.8rem;
+  --thickness: 5px;
+}
+
+.celebrate {
+  position: relative;
+  overflow: hidden;
+  text-align: center;
+  background: var(--ink);
+  color: var(--paper);
+  border: 0;
+}
+
+.celebrate h2 {
+  margin-block: 0.5rem;
+  font-size: var(--step-2);
+}
+
+.celebrate h2:focus {
+  outline: none;
+}
+
+.celebrate .row {
+  justify-content: center;
+  margin-block-start: 1rem;
+}
+
+.celebrate .button.ghost {
+  --fg: var(--paper);
+  border-color: color-mix(in oklab, var(--paper) 40%, transparent);
+}
+
+.celebrate button.primary {
+  --bg: var(--paper);
+  --fg: var(--ink);
+  border-color: var(--paper);
+}
+
+/* Confetti falls only for people who have not asked for less motion. */
+.confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.confetti i {
+  position: absolute;
+  inset-block-start: -10px;
+  inset-inline-start: calc(var(--i) * 7% + 3%);
+  inline-size: 8px;
+  block-size: 14px;
+  border-radius: 2px;
+  background: var(--wheat);
+  opacity: 0;
+}
+
+.confetti i:nth-child(3n) {
+  background: var(--crimson);
+}
+
+.confetti i:nth-child(3n + 1) {
+  background: var(--paper);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .confetti i {
+    animation: fall 1.8s var(--ease-out) forwards;
+    animation-delay: calc(var(--i) * 60ms);
+  }
+}
+
+@keyframes fall {
+  0% {
+    opacity: 1;
+    translate: 0 0;
+    rotate: 0deg;
+  }
+
+  100% {
+    opacity: 0;
+    translate: 0 220px;
+    rotate: 320deg;
+  }
+}
+
+/* Lists */
+.items {
+  list-style: none;
+  padding: 0;
+}
+
+.items a {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.8rem 0.25rem;
+  border-block-end: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.items a:hover {
+  background: var(--paper-2);
+}
+
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.who img {
+  border-radius: 50%;
+}
+
+/* ----------------------------------------------------------------- progress */
+
+.streak {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: var(--ink);
+  color: var(--paper);
+  border: 0;
+}
+
+.streak .muted {
+  color: color-mix(in oklab, var(--paper) 70%, transparent);
+}
+
+.flame {
+  font-size: 2.4rem;
+}
+
+.streak-n {
+  font-family: var(--font-display);
+  font-size: var(--step-3);
+  line-height: 1;
+}
+
+.tiles {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+
+.tile {
+  display: grid;
+  gap: 0.15rem;
+  padding: 1rem;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.tile strong {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  font-weight: 500;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.badges {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0.75rem;
+}
+
+.badges li {
+  display: grid;
+  justify-items: center;
+  gap: 0.15rem;
+  padding: 1rem 0.5rem;
+  border-radius: 18px;
+  text-align: center;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.medal {
+  display: grid;
+  place-items: center;
+  inline-size: 3.2rem;
+  block-size: 3.2rem;
+  border-radius: 50%;
+  font-size: 1.6rem;
+  background: radial-gradient(circle at 35% 30%, var(--wheat-soft), var(--wheat));
+  box-shadow: inset 0 0 0 3px color-mix(in oklab, var(--ink) 10%, transparent);
+  margin-block-end: 0.3rem;
+}
+
+.badges li.locked {
+  background: transparent;
+  border-style: dashed;
+}
+
+.badges li.locked .medal {
+  background: var(--paper-2);
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+/* Leaderboard and credits */
+.podium {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.podium li {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.podium li:nth-child(-n + 3) {
+  border-color: var(--wheat);
+}
+
+.podium li.me {
+  outline: 2px solid var(--crimson);
+}
+
+.place {
+  font-family: var(--font-display);
+  font-size: var(--step-1);
+  text-align: center;
+}
+
+.who-name .badge {
+  margin-inline-start: 0.4rem;
+}
+
+.pts {
+  display: grid;
+  justify-items: end;
+  line-height: 1.2;
+}
+
+.pts strong {
+  font-family: var(--font-display);
+  font-size: var(--step-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.roll {
+  list-style: none;
+  padding: 0;
+  columns: 2 220px;
+  column-gap: 1.5rem;
+}
+
+.roll li {
+  break-inside: avoid;
+  display: grid;
+  padding-block: 0.55rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.roll strong {
+  font-family: var(--font-display);
+  font-size: var(--step-1);
+  font-weight: 500;
+}
+
+/* Toasts: popover="manual" in the top layer; a plain fixed element where Popover is not supported. */
+.toasts {
+  display: contents;
+}
+
+.toast {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  margin: 0;
+  max-inline-size: min(22rem, calc(100vw - 2rem));
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.9rem 1rem;
+  border: 0;
+  border-radius: 18px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: 0 18px 40px -16px color-mix(in oklab, var(--ink) 70%, transparent);
+  opacity: 1;
+  transition:
+    opacity 0.3s var(--ease-out),
+    display 0.3s,
+    overlay 0.3s;
+  transition-behavior: allow-discrete;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+[dir="rtl"] .toast {
+  inset: auto auto 1rem 1rem;
+}
+
+[popover].toast:not(:popover-open) {
+  opacity: 0;
+}
+
+.toast + .toast {
+  inset-block-end: 6rem;
+}
+
+.toast .muted {
+  color: color-mix(in oklab, var(--paper) 70%, transparent);
+}
+
+.toast-icon {
+  font-size: 1.8rem;
+}
+
+.toast-close {
+  --bg: transparent;
+  --fg: var(--paper);
+  border: 0;
+  min-inline-size: 44px;
+  padding: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    transition-property: opacity, translate, display, overlay;
+    translate: 0 0;
+
+    @starting-style {
+      opacity: 0;
+      translate: 0 1rem;
+    }
+  }
+}
+
+/* -------------------------------------------------------------------- misc */
+
+.danger-zone {
+  border-color: color-mix(in oklab, var(--crimson) 40%, transparent);
+}
+
+.prose {
+  max-inline-size: 65ch;
+}
+
+.prose h2 {
+  font-size: var(--step-1);
+}
+
+table.admin {
+  inline-size: 100%;
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+
+table.admin td {
+  border-block-end: 1px solid var(--line);
+  padding: 0.5rem;
+  vertical-align: top;
+}
+
+tr.dim {
+  opacity: 0.55;
+}
+
+pre {
+  overflow-x: auto;
+}

@@ -136,6 +136,52 @@ export interface Take {
   timings: WordTiming[] | null;
   source: string;
   createdAt: number;
+  /** Audio checks, transcript and flags, once the take was checked (qa.ts). */
+  qa: TakeQa | null;
+}
+
+export type QaFlag =
+  | 'empty'
+  | 'clipping'
+  | 'quiet'
+  | 'leadingSilence'
+  | 'trailingSilence'
+  | 'longPause'
+  | 'tooFast'
+  | 'tooSlow'
+  | 'mismatch';
+
+export interface TakeQa {
+  checkedAt: number;
+  audio?: {
+    durationMs: number;
+    /** Highest sample, dBFS (0 = full scale). */
+    peakDb: number;
+    /** Loudness of the speech parts, dBFS RMS. */
+    speechDb: number;
+    clippedSamples: number;
+    leadMs: number;
+    tailMs: number;
+    longestPauseMs: number;
+    speechMs: number;
+    /** Letters per second of speech (marks and spaces not counted). */
+    lettersPerSecond: number;
+  };
+  stt?: {
+    engine: string;
+    model: string;
+    text: string;
+    /** Share of the script's words heard (0–1). */
+    score: number;
+    /** Indexes of script words not heard, or heard differently. */
+    missing: number[];
+    /** Heard but not in the script. */
+    extra: string[];
+    checkedAt: number;
+  };
+  /** Where take.timings came from when the provider gave none. */
+  timingsFrom?: string;
+  flags: QaFlag[];
 }
 
 export type Source = 'ui' | 'mcp' | 'cli';

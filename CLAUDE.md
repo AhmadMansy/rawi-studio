@@ -13,13 +13,19 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
   - SQLite via built-in `node:sqlite` instead of Postgres + Drizzle: single-user local app. Works in
     both Node 24 and Electron 45 without native rebuilds.
 - `@napi-rs/keyring` (N-API, no rebuild) for keys; `ffmpeg-static` for audio.
+- `apps/crowd` (category W2): React Router 8 framework mode on one Cloudflare Worker, D1 + Drizzle (schema and
+  migrations; queries are raw D1 SQL in `crowd.server.ts`), R2 for audio, Better Auth (Google) + Turnstile.
+  **Deviations, on purpose:** D1 instead of Postgres + Hyperdrive (the owner wanted a fixed, low cost: $0 free
+  plan or $5/month, nothing else to run; Drizzle keeps a move to Postgres possible); plain CSS instead of
+  Tailwind + shadcn (same look and logical-property rules as the desktop app, small client bundle).
 
 ## Layout
 
 - `packages/core/src` — engine. `engine.ts` (projects, lines, takes, lexicon, generate, export),
   `providers/` (one adapter per provider + `types.ts`; `anthropic.ts` is a key service, not a voice),
   `tashkeel.ts` (engines, word-by-word doc, locks, Quran spans), `tashkeel-local.ts` (rawi-ensemble ONNX,
-  pinned files + SHA-256, lazy `onnxruntime-node`), `library.ts` (voice library / presets, provider switch),
+  pinned files + SHA-256, lazy `onnxruntime-node`), `library.ts` (voice library / presets, provider switch), `qa.ts` (audio checks,
+  transcript comparison, review queue, waveform), `stt.ts` (speech-to-text engines),
   `quran.ts` (verified text, detection),
   `arabic.ts` (pure helpers, also used by the renderer via `@rawi/core/arabic`), `importers.ts`, `audio.ts`, `db.ts`
   (migrations array; append, never edit old ones), `secrets.ts`.
@@ -27,6 +33,10 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
   stripping: imports use `.ts` extensions and only erasable TS syntax (no enums, no parameter props).
 - `apps/desktop` — `src/main` (IPC API object, `rawi-audio://` protocol), `src/preload`,
   `src/renderer/src` (React; strings in `i18n.ts`, both `ar` and `en` required for every key).
+- Crowd validation: `packages/core/src/crowd-protocol.ts` (the contract, shared with the page; no Node
+  imports), `crowd.ts` (link, publish, pull, apply; `crowd_links` table), `providers/crowd.ts` (publish
+  token as a key service). `apps/crowd` is the volunteer page (see its README): `workers/app.ts` (publisher
+  API, auth, media, then React Router), `app/lib/crowd.server.ts` (all crowd data logic), `app/db/schema.ts`.
 
 ## Commands
 
@@ -35,6 +45,7 @@ pnpm dev | pnpm build | pnpm typecheck | pnpm test | pnpm lint
 pnpm rawi <cmd>                     # CLI
 RAWI_DATA_DIR=<tmp> ...             # use a throwaway data folder for tests/QA
 RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
+pnpm --filter @rawi/crowd dev | typecheck | build | db:migrate:local   # crowd page (apps/crowd)
 ```
 
 ## Rules
@@ -73,4 +84,19 @@ RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
   part of the take hash only when used, so older takes stay cached. Others get the replacement.
 - Previews (`previewVoice`) are cached in `_previews` by voice + text and recorded in `usage`. They are
   not exposed over MCP (MCP generation must go through `generate` and its limits).
-- UI: logical CSS properties only (RTL), every string in both languages.
+- Adding a speech-to-text engine: implement `SttEngine` in `stt.ts` and add it to `STT_ENGINES`; keys go
+  through `withKeys` (tashkeel.ts). Never send the script as a prompt (it biases the transcript). STT
+  usage is recorded in `usage.seconds` (chars 0); over MCP it is capped by `mcp.maxSttSecondsPerCall`.
+- Crowd: the page never changes a Rawi project. Pulling only adds takes (provider/source `crowd`, with
+  `settings.crowdCandidateId`) and lists text fixes; `applyCrowdText` is an explicit step. Publishing makes
+  text and audio public, so over MCP it is only done when the user asks. Change the protocol in
+  `crowd-protocol.ts` only together with both sides, and bump `CROWD_PROTOCOL` when it breaks. Additions that
+  older pages lack (`reasons`, `comments`) stay optional and Rawi treats them as empty.
+  Volunteer progress (stats, streaks, badges, points) is in `app/lib/progress.ts`, client-safe and shared by
+  server and UI; badge names are i18n keys `badge_<id>` / `badgeHint_<id>`.
+  The crowd page stays deployment-free: ids and vars go in an ignored `wrangler.<name>.jsonc`
+  (`CROWD_CONFIG`), the path in `CROWD_BASE`. D1 schema changes: edit `app/db/schema.ts`, `pnpm db:generate`.
+  Server-only code in the page lives in `*.server.ts`; route components may only import client-safe modules
+  (`lib/base.ts` for the base path).
+- UI: logical CSS properties only (RTL), every string in both languages. Exception: the waveform
+  timeline in ReviewTab uses physical left/width, because time runs left to right in every language.
