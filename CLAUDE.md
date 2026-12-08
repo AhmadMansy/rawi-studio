@@ -43,6 +43,7 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
 ```
 pnpm dev | pnpm build | pnpm typecheck | pnpm test | pnpm lint
 pnpm rawi <cmd>                     # CLI
+pnpm --filter @rawi/desktop dist    # installer for this OS in apps/desktop/release (CI: push a v* tag)
 RAWI_DATA_DIR=<tmp> ...             # use a throwaway data folder for tests/QA
 RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
 pnpm --filter @rawi/crowd dev | typecheck | build | db:migrate:local   # crowd page (apps/crowd)

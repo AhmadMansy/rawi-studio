@@ -9,6 +9,8 @@ allowBuilds:
   workerd: true
   # Its install script only fetches optional CUDA files; the CPU binaries ship in the package.
   onnxruntime-node: false
+  # Squirrel.Windows only; the Windows build uses NSIS.
+  electron-winstaller: false
 minimumReleaseAgeExclude:
   - "@fontsource/amiri-quran@5.3.1"
   - "@fontsource/ibm-plex-sans-arabic@5.3.1"
