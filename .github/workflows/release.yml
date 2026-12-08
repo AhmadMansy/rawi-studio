@@ -47,8 +47,9 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - name: Build and package
+        shell: bash
         working-directory: apps/desktop
-        run: pnpm exec electron-vite build && pnpm exec electron-builder --publish never -c.extraMetadata.version=${{ steps.version.outputs.version }}
+        run: pnpm exec electron-vite build && pnpm exec electron-builder --publish never --config.extraMetadata.version=${{ steps.version.outputs.version }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 

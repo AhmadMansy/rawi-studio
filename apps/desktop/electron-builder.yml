@@ -34,4 +34,6 @@ mac:
 linux:
   target: [AppImage, tar.gz]
   category: AudioVideo
+  # The default comes from the package name (@rawi/desktop), which is not a valid file name.
+  executableName: rawi-studio
   files: ["!**/node_modules/onnxruntime-node/bin/napi-v*/{darwin,win32}/**"]
