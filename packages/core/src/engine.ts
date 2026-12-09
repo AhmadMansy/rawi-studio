@@ -698,12 +698,14 @@ const lastModelThatWorked = new Map<string, string>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type Failure = { kind: 'auth' | 'quota' | 'transient' | 'request'; restMs: number };
+type Failure = { kind: 'auth' | 'scope' | 'quota' | 'transient' | 'request'; restMs: number };
 
-/** How a failed provider call should be handled: rest the key, retry, or stop. */
+/** How a failed provider call should be handled: rest the key, retry, or stop.
+ *  Only 'auth' rests the key for every model; the others rest it for the model that failed. */
 export function classifyFailure(e: unknown): Failure {
   const pe = e instanceof ProviderError ? e : null;
   if (pe?.auth) return { kind: 'auth', restMs: 30 * 60_000 };
+  if (pe?.scope) return { kind: 'scope', restMs: 30 * 60_000 };
   if (pe?.quota) return { kind: 'quota', restMs: pe.retryAfterMs ?? 60_000 };
   if (!pe || pe.status === 0 || pe.status >= 500) return { kind: 'transient', restMs: 60_000 };
   return { kind: 'request', restMs: 0 };

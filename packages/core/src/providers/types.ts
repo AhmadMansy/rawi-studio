@@ -121,13 +121,22 @@ export class ProviderError extends Error {
   quota: boolean;
   /** True when the key itself is unusable (invalid, no permission, billing, region). */
   auth: boolean;
+  /** True when the key works but lacks the permission for this one feature or model
+   *  (a restricted key): rest it for this model only, not for everything. */
+  scope: boolean;
   /** How long the provider asked us to wait, when it said. */
   retryAfterMs?: number;
-  constructor(message: string, status = 0, quota = false, opts: { auth?: boolean; retryAfterMs?: number } = {}) {
+  constructor(
+    message: string,
+    status = 0,
+    quota = false,
+    opts: { auth?: boolean; scope?: boolean; retryAfterMs?: number } = {},
+  ) {
     super(message);
     this.status = status;
     this.quota = quota;
-    this.auth = opts.auth ?? false;
+    this.scope = opts.scope ?? false;
+    this.auth = !this.scope && (opts.auth ?? false);
     this.retryAfterMs = opts.retryAfterMs;
   }
 }

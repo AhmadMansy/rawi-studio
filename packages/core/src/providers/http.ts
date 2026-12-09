@@ -38,8 +38,12 @@ export function errorMessage(text: string): string {
 export interface Classified {
   quota?: boolean;
   auth?: boolean;
+  scope?: boolean;
   retryAfterMs?: number;
 }
+
+/** A restricted key that lacks the permission for this endpoint (ElevenLabs "missing_permissions"). */
+export const missingPermission = (body: string) => /missing_permissions|missing the permission/i.test(body);
 
 /**
  * Turn a failed response into a ProviderError. Default meaning of the status codes:
@@ -54,10 +58,11 @@ export async function failure(
   const body = await res.text();
   const c = classify?.(res.status, body) ?? {};
   const quota = c.quota ?? (res.status === 402 || res.status === 429);
-  const auth = c.auth ?? (!quota && (res.status === 401 || res.status === 403));
+  const scope = c.scope ?? (!quota && missingPermission(body));
+  const auth = c.auth ?? (!quota && !scope && (res.status === 401 || res.status === 403));
   const retryAfterMs = c.retryAfterMs ?? retryAfter(res) ?? (res.status === 402 ? HOUR : quota ? 30_000 : undefined);
   const msg = errorMessage(body) || (res.status === 401 ? 'Invalid key' : res.statusText);
-  return new ProviderError(`${label} HTTP ${res.status}: ${msg}`, res.status, quota, { auth, retryAfterMs });
+  return new ProviderError(`${label} HTTP ${res.status}: ${msg}`, res.status, quota, { auth, scope, retryAfterMs });
 }
 
 /** Google APIs (Gemini, Cloud TTS) share one error format. */

@@ -1,3 +1,4 @@
+import { missingPermission } from './http.ts';
 import type { ModelInfo, Provider, SynthResult, UsageInfo, VoiceInfo, WordTiming } from './types.ts';
 import { ProviderError } from './types.ts';
 
@@ -14,7 +15,9 @@ async function call(path: string, key: string, init: RequestInit = {}): Promise<
   // Out of credits comes back as 401/402 "quota_exceeded"; 429 is too many requests at once.
   const outOfCredits = res.status === 402 || /quota_exceeded|insufficient/i.test(text);
   const quota = outOfCredits || res.status === 429;
-  const auth = !quota && (res.status === 401 || res.status === 403);
+  // A restricted key without the permission for this endpoint is still good for the others.
+  const scope = !quota && missingPermission(text);
+  const auth = !quota && !scope && (res.status === 401 || res.status === 403);
   const retryAfterMs = outOfCredits ? 3_600_000 : quota ? 15_000 : undefined;
   let message = text.slice(0, 400);
   try {
@@ -26,6 +29,7 @@ async function call(path: string, key: string, init: RequestInit = {}): Promise<
   }
   throw new ProviderError(`ElevenLabs HTTP ${res.status}: ${message}`, res.status, quota, {
     auth,
+    scope,
     retryAfterMs,
   });
 }

@@ -222,6 +222,23 @@ describe('speech-to-text adapters (mocked HTTP)', () => {
     expect(e).toMatchObject({ quota: true, auth: false });
   });
 
+  it('ElevenLabs restricted key without speech_to_text rests only that model, not text-to-speech', async () => {
+    capture(
+      new Response(
+        JSON.stringify({
+          detail: {
+            status: 'missing_permissions',
+            message: 'The API key you used is missing the permission speech_to_text to execute this operation.',
+          },
+        }),
+        { status: 401 },
+      ),
+    );
+    const e = await core.elevenlabsStt.transcribe('k', 'scribe_v2', audio).catch((x) => x);
+    expect(e).toMatchObject({ scope: true, auth: false, quota: false });
+    expect(core.classifyFailure(e).kind).toBe('scope');
+  });
+
   it('OpenAI: whisper-1 asks for word timestamps; gpt-transcribe sends no language', async () => {
     let calls = capture(Response.json({ text: 'كان', words: [{ word: 'كان', start: 0, end: 0.4 }] }));
     expect(await core.openaiStt.transcribe('sk', 'whisper-1', audio, 'ar')).toEqual({
