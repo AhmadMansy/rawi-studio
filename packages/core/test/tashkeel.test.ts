@@ -156,6 +156,32 @@ describe('tashkeel', () => {
     core.upsertLines(pid, [{ key: 'k', text: 'قل هو الله أحد الله الصمد' }]);
     expect(core.suggestQuranSpans(pid, ['k'])[0]).toMatchObject({ from: 0, to: 5, ref: '112:1-2' });
   });
+
+  it('server engines never send Quran spans (Mishkal through runTashkeel)', async () => {
+    const realFetch = globalThis.fetch;
+    const sent: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      const text = new URL(url).searchParams.get('text') ?? '';
+      sent.push(text);
+      const dict: Record<string, string> = { قال: 'قَالَ', الولد: 'الْوَلَدُ' };
+      const result = ` ${text.replace(/[^\s.]+/g, (w) => dict[w] ?? w)}`;
+      return new Response(JSON.stringify({ result, order: '0' }), {
+        headers: { 'content-type': 'application/x-javascript; charset=utf-8' },
+      });
+    }) as typeof fetch;
+    try {
+      core.addKey('mishkal', 'http://127.0.0.1:8080');
+      const [r] = await core.runTashkeel(pid, { engine: 'mishkal', keys: ['q'] });
+      expect(r).toMatchObject({ key: 'q', rejected: 0 });
+      expect(sent).toEqual(['قال الولد']);
+      const all = sent.join(' ');
+      for (const w of ['الحمد', 'لله', 'رب', 'العالمين', 'الرحمن', 'الرحيم', '…']) expect(all).not.toContain(w);
+      const c = core.byKey.get(pid, 'q').candidates.find((x) => x.engine === 'mishkal');
+      expect(c?.words.slice(0, 2)).toEqual(['قَالَ', 'الْوَلَدُ']);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });
 
 describe('tashkeel engines (mocked HTTP)', () => {
@@ -213,6 +239,132 @@ describe('tashkeel engines (mocked HTTP)', () => {
     expect(body.model).toBe('claude-opus-5-5');
     expect(body.output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } });
     expect(body.fallbacks).toBe('default');
+  });
+
+  const jsonAnswer = (result: string) =>
+    new Response(JSON.stringify({ result, order: '0' }), {
+      headers: { 'content-type': 'application/x-javascript; charset=utf-8' },
+    });
+
+  it('Mishkal sends a GET with lastmark=1 and realigns words around punctuation', async () => {
+    const urls: URL[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(new URL(url));
+      // As the live server answers: leading space, punctuation spaced out, a word with a changed
+      // letter (ولد → ولدا) and a dropped word (عدت).
+      return jsonAnswer(' قَالَ الْوَلَدُ: ذَهَبَتْ ، Hello 123 .\n وَلَدًا كَانَ');
+    }) as typeof fetch;
+    const out = await core.mishkalTashkeel.diacritize('https://tahadz.com/mishkal/ajaxGet', 'mishkal', [
+      ['قال', 'الولد', 'ذهبت', 'عدت', 'Hello', '123'],
+      ['ولد', 'كان'],
+    ]);
+    expect(urls).toHaveLength(1);
+    const u = urls[0] as URL;
+    expect(`${u.origin}${u.pathname}`).toBe('https://tahadz.com/mishkal/ajaxGet');
+    expect(u.searchParams.get('action')).toBe('TashkeelText');
+    expect(u.searchParams.get('lastmark')).toBe('1');
+    expect(u.searchParams.get('text')).toBe('قال الولد ذهبت عدت Hello 123 .\nولد كان');
+    expect(out).toEqual([
+      ['قَالَ', 'الْوَلَدُ', 'ذَهَبَتْ', '', 'Hello', '123'],
+      ['', 'كَانَ'],
+    ]);
+  });
+
+  it('Mishkal splits long text so each URL stays short', async () => {
+    const lens: number[] = [];
+    globalThis.fetch = (async (url: string) => {
+      lens.push(url.length);
+      return jsonAnswer(new URL(url).searchParams.get('text') ?? '');
+    }) as typeof fetch;
+    const line = Array.from({ length: 400 }, () => 'المدرسة');
+    const [out] = await core.mishkalTashkeel.diacritize('http://127.0.0.1:8080', 'mishkal', [line]);
+    expect(lens.length).toBeGreaterThan(1);
+    for (const n of lens) expect(n).toBeLessThanOrEqual(6000);
+    expect(out).toEqual(line);
+  });
+
+  it('Mishkal errors: not Mishkal, server down, unreachable', async () => {
+    globalThis.fetch = (async () => new Response('<html>hi</html>')) as typeof fetch;
+    await expect(core.mishkalTashkeel.diacritize('http://127.0.0.1:8080', 'm', [['كان']])).rejects.toMatchObject({
+      status: 502,
+      auth: false,
+    });
+    globalThis.fetch = (async () => new Response('busy', { status: 503 })) as typeof fetch;
+    await expect(core.mishkalTashkeel.diacritize('http://127.0.0.1:8080', 'm', [['كان']])).rejects.toMatchObject({
+      status: 503,
+      auth: false,
+      quota: false,
+    });
+    globalThis.fetch = (async () => {
+      throw new TypeError('fetch failed');
+    }) as typeof fetch;
+    await expect(core.mishkalTashkeel.diacritize('http://127.0.0.1:8080', 'm', [['كان']])).rejects.toThrow(
+      /Cannot reach/,
+    );
+    await expect(core.mishkalTashkeel.diacritize('not a url', 'm', [['كان']])).rejects.toMatchObject({ auth: true });
+  });
+
+  it('Tashkeel endpoint posts Hugging Face style inputs with the bearer token and skips Quran', async () => {
+    let seen: {
+      url: string;
+      body: { inputs: string[]; parameters: Record<string, number> };
+      auth: string | null;
+    } | null = null;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      seen = { url, body: JSON.parse(init.body as string), auth: new Headers(init.headers).get('authorization') };
+      return new Response(
+        JSON.stringify([{ generated_text: 'قَالَ، الْوَلَدُ!' }, { generated_text: 'ذَهَبَ' }, { generated_text: 'كُتُب' }]),
+      );
+    }) as typeof fetch;
+    const out = await core.endpointTashkeel.diacritize('https://x.endpoints.huggingface.cloud/|hf_secret', 'endpoint', [
+      ['قال', 'الولد', '…', '…', 'ذهب'],
+      ['كتاب'],
+    ]);
+    expect(seen?.url).toBe('https://x.endpoints.huggingface.cloud');
+    expect(seen?.auth).toBe('Bearer hf_secret');
+    expect(seen?.body.inputs).toEqual(['قال الولد', 'ذهب', 'كتاب']);
+    expect(seen?.body.parameters.max_new_tokens).toBeGreaterThan(0);
+    // The model changed the letters of كتاب: rejected (""), not guessed.
+    expect(out).toEqual([['قَالَ', 'الْوَلَدُ', '…', '…', 'ذَهَبَ'], ['']]);
+  });
+
+  it('Tashkeel endpoint maps auth, quota and retry-after', async () => {
+    globalThis.fetch = (async () => new Response('{"error":"Invalid token"}', { status: 401 })) as typeof fetch;
+    await expect(core.endpointTashkeel.diacritize('https://a.example|bad', 'e', [['كان']])).rejects.toMatchObject({
+      auth: true,
+    });
+    globalThis.fetch = (async () =>
+      new Response('{"error":"rate limited"}', { status: 429, headers: { 'retry-after': '7' } })) as typeof fetch;
+    await expect(core.endpointTashkeel.diacritize('https://a.example|t', 'e', [['كان']])).rejects.toMatchObject({
+      quota: true,
+      retryAfterMs: 7000,
+    });
+    globalThis.fetch = (async () => new Response('{"error":"model loading"}', { status: 503 })) as typeof fetch;
+    await expect(core.endpointTashkeel.diacritize('https://a.example|t', 'e', [['كان']])).rejects.toMatchObject({
+      auth: false,
+      quota: false,
+      status: 503,
+    });
+  });
+
+  it('Tashkeel endpoint falls back to one text per request when the server refuses a list', async () => {
+    const bodies: unknown[] = [];
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { inputs: unknown };
+      bodies.push(body.inputs);
+      if (Array.isArray(body.inputs)) return new Response('{"error":"inputs must be a string"}', { status: 422 });
+      return new Response(JSON.stringify({ generated_text: body.inputs === 'كان' ? 'كَانَ' : 'يَا' }));
+    }) as typeof fetch;
+    const out = await core.endpointTashkeel.diacritize('http://127.0.0.1:9000/tgi', 'e', [['كان'], ['يا']]);
+    expect(out).toEqual([['كَانَ'], ['يَا']]);
+    expect(bodies).toEqual([['كان', 'يا'], 'كان', 'يا']);
+  });
+
+  it('lists the server engines and their key services', () => {
+    expect(core.KEY_SERVICES.map((s) => s.id)).toEqual(expect.arrayContaining(['mishkal', 'tashkeel-endpoint']));
+    const engines = core.listTashkeelEngines();
+    for (const id of ['mishkal', 'tashkeel-endpoint'])
+      expect(engines.find((e) => e.id === id)).toMatchObject({ server: true, local: false });
   });
 
   it('Claude auth errors mark the key unusable', async () => {

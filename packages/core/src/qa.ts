@@ -9,6 +9,7 @@ import { activeKeys } from './secrets.ts';
 import { STT_ENGINES, sttEngine } from './stt.ts';
 import { withKeys } from './tashkeel.ts';
 import type { Line, QaFlag, Source, Take, TakeQa } from './types.ts';
+import { emit } from './webhooks.ts';
 
 /*
  * QA for takes: audio checks (free, local), hearing the take back with speech-to-text and
@@ -214,8 +215,8 @@ export async function checkTakes(projectId: string, opts: CheckOptions = {}): Pr
   const needsStt = (t: Take) =>
     Boolean(stt) && (opts.force || !t.qa?.stt || t.qa.stt.engine !== stt?.id || t.qa.stt.model !== model);
 
-  if (stt && opts.source === 'mcp') {
-    if (!p.mcpEnabled) throw new Error(`Project "${p.name}" is not shared with MCP.`);
+  if (stt && (opts.source === 'mcp' || opts.source === 'api')) {
+    if (!p.mcpEnabled) throw new Error(`Project "${p.name}" is not shared with agents and the API.`);
     const seconds = items.filter((x) => needsStt(x.take)).reduce((a, x) => a + (x.take.durationMs ?? 0) / 1000, 0);
     if (seconds > s['mcp.maxSttSecondsPerCall'])
       throw new Error(
@@ -289,6 +290,12 @@ export async function checkTakes(projectId: string, opts: CheckOptions = {}): Pr
     r.flags = x.qa.flags;
     if (x.qa.stt) r.score = x.qa.stt.score;
     opts.onProgress?.(++done, pending.length, r);
+  });
+  emit('qa.completed', {
+    projectId: p.id,
+    project: p.name,
+    checked: out.length,
+    flagged: out.filter((r) => r.flags.length).map((r) => ({ key: r.key, flags: r.flags })),
   });
   return out;
 }

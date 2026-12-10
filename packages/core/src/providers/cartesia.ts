@@ -1,29 +1,37 @@
-import { failure, getJson, hasArabic, TIMEOUT_MS } from './http.ts';
-import type { Provider, SynthResult, VoiceInfo } from './types.ts';
+import { audioBlob, failure, getJson, hasArabic, TIMEOUT_MS } from './http.ts';
+import { type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /* Cartesia Sonic. Checked 2026-12-06: POST /tts/bytes, GET /voices, Bearer key and
  * Cartesia-Version 2026-08-14. Arabic ('ar') on sonic-3 and newer; sonic-2 and
- * sonic-turbo were retired on 2026-10-20. */
+ * sonic-turbo were retired on 2026-10-20.
+ * Voice lab checked 2026-12-10: POST /voices/clone (multipart: clip ≤ 16 MB, name, language
+ * required, description) → VoiceMetadata; DELETE /voices/{id} → 204. One clip per clone
+ * (10 s is enough, up to 60 s helps on sonic-3.6). No voice design endpoint in the API. */
 const BASE = 'https://api.cartesia.ai';
 const VERSION = '2026-08-14';
 
 const EMOTIONS = ['neutral', 'calm', 'content', 'happy', 'excited', 'sad', 'angry', 'scared'];
 
-const headers = (key: string) => ({
+const headers = (key: string, json = true): Record<string, string> => ({
   Authorization: `Bearer ${key}`,
   'Cartesia-Version': VERSION,
-  'Content-Type': 'application/json',
+  ...(json ? { 'Content-Type': 'application/json' } : {}),
 });
 
 export const cartesia: Provider = {
   id: 'cartesia',
   label: 'Cartesia',
-  capabilities: ['tts', 'voices', 'speed', 'languageCode', 'emotion'],
+  capabilities: ['tts', 'voices', 'speed', 'languageCode', 'emotion', 'voiceClone'],
   defaultModel: 'sonic-3.6',
   defaultVoice: '',
   envVar: 'CARTESIA_API_KEY',
   keyUrl: 'https://play.cartesia.ai/keys',
   emotions: EMOTIONS,
+  about: {
+    notes:
+      'Cloud service: text and voice samples are sent to Cartesia. Cloning uses one clip (the first one), ' +
+      '10–60 seconds, and needs the language of the recording.',
+  },
 
   async listModels() {
     return [
@@ -99,5 +107,39 @@ export const cartesia: Provider = {
       model: req.model,
       chars: req.text.length,
     };
+  },
+  async cloneVoice(key, req): Promise<VoiceInfo> {
+    const clip = req.files[0];
+    if (!clip) throw new ProviderError('Add a recording to clone a voice.', 400);
+    if (!req.language) throw new ProviderError('Cartesia needs the language of the recording to clone a voice.', 400);
+    const form = new FormData();
+    form.append('clip', audioBlob(clip.data, clip.mime), clip.name);
+    form.append('name', req.name);
+    form.append('language', req.language);
+    if (req.description) form.append('description', req.description);
+    const res = await fetch(`${BASE}/voices/clone`, {
+      method: 'POST',
+      headers: headers(key, false),
+      body: form,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) throw await failure('Cartesia', res);
+    const v = (await res.json()) as { id: string; name?: string; description?: string; language?: string };
+    return {
+      id: v.id,
+      name: v.name ?? req.name,
+      description: v.description || req.description,
+      language: v.language ?? req.language,
+      category: 'cloned',
+    };
+  },
+
+  async deleteVoice(key, voiceId) {
+    const res = await fetch(`${BASE}/voices/${encodeURIComponent(voiceId)}`, {
+      method: 'DELETE',
+      headers: headers(key),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) throw await failure('Cartesia', res);
   },
 };

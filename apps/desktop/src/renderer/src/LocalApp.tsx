@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api.ts';
 import { useI18n } from './i18n.ts';
+import { useNav } from './nav.ts';
 import { cleanError, useLoad, useToast } from './ui.tsx';
 
 type Local = { name: string; downloadPage: string };
@@ -17,6 +18,9 @@ export function LocalAppPanel({ provider, local, compact }: { provider: string; 
   const [pct, setPct] = useState<number | null>(null);
   const [file, setFile] = useState<{ file: string; verified: boolean } | null>(null);
   const name = local.name;
+  // Rawi's own Python sidecar: installed from Settings → Local models, not from an installer.
+  const managed = provider === 'sidecar';
+  const nav = useNav();
 
   // Poll: the user may start, install or switch on the API in the other app at any time.
   useEffect(() => {
@@ -81,7 +85,9 @@ export function LocalAppPanel({ provider, local, compact }: { provider: string; 
         {s === 'stopped' && (
           <span className="warn-text">{starting ? t('localStarting', { name }) : t('localStopped', { name })}</span>
         )}
-        {s === 'missing' && <span className="warn-text">{t('localMissing', { name })}</span>}
+        {s === 'missing' && (
+          <span className="warn-text">{managed ? t('sidecarMissingShort') : t('localMissing', { name })}</span>
+        )}
       </div>
       <div className="row">
         {s === 'stopped' && (
@@ -89,12 +95,17 @@ export function LocalAppPanel({ provider, local, compact }: { provider: string; 
             {t('startApp', { name })}
           </button>
         )}
-        {(s === 'apiOff' || s === 'starting' || (s === 'stopped' && status.canLaunch)) && (
+        {!managed && (s === 'apiOff' || s === 'starting' || (s === 'stopped' && status.canLaunch)) && (
           <button type="button" onClick={() => launch(true)}>
             {t('openApp', { name })}
           </button>
         )}
-        {s === 'missing' && !file && (
+        {s === 'missing' && managed && (
+          <button type="button" className="primary" onClick={() => nav.go({ kind: 'settings' })}>
+            {t('sidecarSetUp')}
+          </button>
+        )}
+        {s === 'missing' && !managed && !file && (
           <>
             <button type="button" className="primary" disabled={pct !== null} onClick={download}>
               {pct !== null ? t('downloading', { pct }) : t('downloadApp', { name })}

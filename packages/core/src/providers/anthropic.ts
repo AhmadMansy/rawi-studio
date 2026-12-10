@@ -10,6 +10,8 @@ export interface KeyService {
   label: string;
   envVar: string;
   keyUrl: string;
+  /** What to paste when the "key" is not a plain key (an address, `url|token`). */
+  keyFormat?: string;
   verifyKey(key: string): Promise<void>;
 }
 

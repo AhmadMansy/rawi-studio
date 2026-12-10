@@ -10,5 +10,9 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@rawi/core": "workspace:*",
     "zod": "^4.6.7"
+  },
+  "exports": {
+    "./server": "./src/server.ts",
+    "./mcp": "./src/mcp.ts"
   }
 }

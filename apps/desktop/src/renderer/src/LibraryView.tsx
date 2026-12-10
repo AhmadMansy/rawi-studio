@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { api, type VoiceInfo, type VoicePreset, type Voicing } from './api.ts';
+import { Icon } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
-import { cleanError, Field, Modal, PlayButton, play, useLoad, useToast } from './ui.tsx';
+import { cleanError, Field, Modal, PageHeader, PlayButton, play, useLoad, useToast } from './ui.tsx';
 import { VoicePicker } from './VoiceTab.tsx';
 
 /** A saved voice being written: the voice may still be incomplete. */
@@ -108,14 +109,13 @@ export function LibraryView() {
   };
 
   return (
-    <div className="tab-body library">
-      <header className="row">
-        <h2 className="grow">{t('library')}</h2>
+    <div className="page library">
+      <PageHeader icon="library" title={t('library')} subtitle={t('libraryHint')}>
         <button type="button" className="primary" onClick={() => setEditing({ voicing: {} })}>
-          + {t('newSavedVoice')}
+          <Icon name="plus" size={15} />
+          {t('newSavedVoice')}
         </button>
-      </header>
-      <p className="muted">{t('libraryHint')}</p>
+      </PageHeader>
 
       <section className="card">
         <div className="row wrap">
@@ -202,16 +202,23 @@ export function LibraryView() {
                           disabled={Boolean(busy) || !sample.trim()}
                           onClick={() => compare([p.id])}
                         >
-                          ▷
+                          <Icon name="play" size={14} />
                         </button>
                       )}
-                      <button type="button" className="icon-btn" aria-label={t('edit')} onClick={() => setEditing(p)}>
-                        ✎
+                      <button
+                        type="button"
+                        className="icon-btn ghost"
+                        aria-label={t('edit')}
+                        title={t('edit')}
+                        onClick={() => setEditing(p)}
+                      >
+                        <Icon name="edit" size={15} />
                       </button>
                       <button
                         type="button"
-                        className="icon-btn danger"
+                        className="icon-btn ghost danger"
                         aria-label={t('delete')}
+                        title={t('delete')}
                         onClick={() =>
                           api
                             .deletePreset(p.id)
@@ -219,7 +226,7 @@ export function LibraryView() {
                             .catch((e) => toast(cleanError(e), 'error'))
                         }
                       >
-                        🗑
+                        <Icon name="trash" size={15} />
                       </button>
                     </td>
                   </tr>
@@ -237,7 +244,7 @@ export function LibraryView() {
   );
 }
 
-/** Every provider's voices in one place; ☆ saves one to the library. */
+/** Every provider's voices in one place; the star saves one to the library. */
 function BrowseVoices({
   presets,
   sample,
@@ -306,7 +313,7 @@ function BrowseVoices({
               disabled={busy === v.id}
               onClick={() => listen(v)}
             >
-              {busy === v.id ? '…' : '▷'}
+              {busy === v.id ? <span className="spinner" /> : <Icon name="play" size={14} />}
             </button>
             <div className="grow">
               <div>{v.name}</div>
@@ -326,7 +333,7 @@ function BrowseVoices({
                 })
               }
             >
-              {saved(v) ? '★' : '☆'}
+              <Icon name={saved(v) ? 'starFill' : 'star'} size={15} />
             </button>
           </li>
         ))}

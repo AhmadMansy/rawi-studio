@@ -7,8 +7,20 @@ import { openDb } from './db.ts';
 import { type FieldMapping, type ImportFormat, parseScript, type ScriptLine } from './importers.ts';
 import { takesDir } from './paths.ts';
 import { KEY_SERVICES, keyOwner, ProviderError, provider } from './providers/index.ts';
+import type { WordTiming } from './providers/types.ts';
 import { activeKeys, clearKeyHealth, keyHealth, keySecret, listKeys, markKey, restingUntil } from './secrets.ts';
-import type { ExportProfile, Line, LineStatus, Project, ProjectSettings, Source, Take, Voicing } from './types.ts';
+import type {
+  ExportProfile,
+  Line,
+  LineKind,
+  LineStatus,
+  Project,
+  ProjectSettings,
+  Source,
+  Take,
+  Voicing,
+} from './types.ts';
+import { emit } from './webhooks.ts';
 
 const now = () => Date.now();
 const uid = () => crypto.randomUUID();
@@ -30,6 +42,25 @@ export interface AppSettings {
   'qa.minScore': number;
   /** Speech-to-text over MCP: most seconds of audio per call. */
   'mcp.maxSttSecondsPerCall': number;
+  /** Generation requested over the local HTTP API: characters per call and per day. */
+  'api.maxCharsPerCall': number;
+  'api.maxCharsPerDay': number;
+  /** Local HTTP API (REST, OpenAI-compatible speech, MCP over HTTP): on/off, port, browser origins allowed. */
+  'api.enabled': boolean;
+  'api.port': number;
+  'api.allowedOrigins': string[];
+  /** Appearance: follow the system, or force light / dark. */
+  theme: 'system' | 'light' | 'dark';
+  /** Hide the getting-started checklist once the user closes it. */
+  'ui.onboardingDone': boolean;
+  /** Desktop app updates: check by itself (at most once a day), stable or beta releases, time of the last check. */
+  updates: UpdateSettings;
+}
+
+export interface UpdateSettings {
+  auto: boolean;
+  channel: 'stable' | 'beta';
+  lastCheck?: number;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -40,6 +71,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   uiLanguage: 'ar',
   'qa.minScore': 0.85,
   'mcp.maxSttSecondsPerCall': 600,
+  'api.maxCharsPerCall': 6000,
+  'api.maxCharsPerDay': 40000,
+  'api.enabled': false,
+  'api.port': 3917,
+  'api.allowedOrigins': [],
+  theme: 'system',
+  'ui.onboardingDone': false,
+  updates: { auto: true, channel: 'stable' },
 };
 
 export function getAppSettings(): AppSettings {
@@ -85,6 +124,7 @@ const toProject = (r: Row): Project => {
     name: r.name as string,
     language: r.language as string,
     settings: {
+      ...stored,
       voicing: { ...def.voicing, ...(stored.voicing ?? {}) },
       cast: stored.cast ?? {},
       export: { ...def.export, ...(stored.export ?? {}) },
@@ -136,6 +176,7 @@ export function createProject(input: {
   const id = uid();
   const def = defaultProjectSettings();
   const settings: ProjectSettings = {
+    ...(input.settings ?? {}),
     voicing: { ...def.voicing, ...(input.settings?.voicing ?? {}) },
     cast: input.settings?.cast ?? {},
     export: { ...def.export, ...(input.settings?.export ?? {}) },
@@ -153,15 +194,25 @@ export interface ProjectPatch {
   voicing?: Partial<Voicing>;
   cast?: Record<string, Partial<Voicing>>;
   export?: Partial<ExportProfile>;
+  sfx?: Partial<Voicing> | null;
+  music?: Partial<Voicing> | null;
+  assemble?: Partial<NonNullable<ProjectSettings['assemble']>> | null;
 }
 
 export function updateProject(idOrName: string, patch: ProjectPatch): Project {
   const p = getProject(idOrName);
   const settings: ProjectSettings = {
+    ...p.settings,
     voicing: { ...p.settings.voicing, ...(patch.voicing ?? {}) },
     cast: patch.cast ?? p.settings.cast,
     export: { ...p.settings.export, ...(patch.export ?? {}) },
   };
+  // null clears; an object merges into what is there.
+  for (const k of ['sfx', 'music', 'assemble'] as const) {
+    const v = patch[k];
+    if (v === null) delete settings[k];
+    else if (v) (settings as unknown as Record<string, unknown>)[k] = { ...(settings[k] ?? {}), ...v };
+  }
   db()
     .prepare('UPDATE projects SET name = ?, language = ?, mcp_enabled = ?, settings = ?, updated_at = ? WHERE id = ?')
     .run(
@@ -213,11 +264,17 @@ const toLine = (r: Row): Line => ({
   approvedTakeId: (r.approved_take_id as string | null) ?? null,
   sort: r.sort as number,
   updatedAt: r.updated_at as number,
+  kind: ((r.kind as string | undefined) ?? 'speech') as LineKind,
+  startMs: (r.start_ms as number | null | undefined) ?? null,
+  endMs: (r.end_ms as number | null | undefined) ?? null,
+  section: (r.section as string | null | undefined) ?? null,
 });
 
 export interface LineFilter {
   keys?: string[];
   status?: LineStatus[];
+  kind?: LineKind[];
+  section?: string;
   search?: string;
   limit?: number;
   offset?: number;
@@ -234,6 +291,14 @@ export function getLines(projectId: string, f: LineFilter = {}): Line[] {
   if (f.status?.length) {
     where.push(`status IN (${f.status.map(() => '?').join(',')})`);
     args.push(...f.status);
+  }
+  if (f.kind?.length) {
+    where.push(`kind IN (${f.kind.map(() => '?').join(',')})`);
+    args.push(...f.kind);
+  }
+  if (f.section !== undefined) {
+    where.push('section IS ?');
+    args.push(f.section || null);
   }
   if (f.search) {
     where.push('(key LIKE ? OR text LIKE ? OR tashkeel LIKE ?)');
@@ -253,9 +318,12 @@ export function getLine(lineId: string): Line {
   return toLine(r);
 }
 
-export interface LineInput extends ScriptLine {
+export interface LineInput extends Omit<ScriptLine, 'startMs' | 'endMs' | 'section'> {
   tashkeel?: string | null;
   voiceOverride?: Partial<Voicing> | null;
+  startMs?: number | null;
+  endMs?: number | null;
+  section?: string | null;
 }
 
 /**
@@ -283,8 +351,9 @@ export function upsertLines(
       const old = d.prepare('SELECT * FROM lines WHERE project_id = ? AND key = ?').get(p.id, key) as Row | undefined;
       if (!old) {
         d.prepare(
-          `INSERT INTO lines(id, project_id, key, text, tashkeel, character, style, notes, voice, sort, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO lines(id, project_id, key, text, tashkeel, character, style, notes, voice, sort, updated_at,
+                             kind, start_ms, end_ms, section)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           uid(),
           p.id,
@@ -297,6 +366,10 @@ export function upsertLines(
           l.voiceOverride ? JSON.stringify(l.voiceOverride) : null,
           sort++,
           now(),
+          l.kind ?? 'speech',
+          l.startMs ?? null,
+          l.endMs ?? null,
+          l.section ?? null,
         );
         added++;
         continue;
@@ -309,6 +382,10 @@ export function upsertLines(
         style: l.style !== undefined ? l.style : cur.style,
         notes: l.notes !== undefined ? l.notes : cur.notes,
         voice: l.voiceOverride !== undefined ? l.voiceOverride : cur.voice,
+        kind: l.kind ?? cur.kind,
+        startMs: l.startMs !== undefined ? l.startMs : cur.startMs,
+        endMs: l.endMs !== undefined ? l.endMs : cur.endMs,
+        section: l.section !== undefined ? l.section : cur.section,
       };
       const same =
         next.text === cur.text &&
@@ -316,12 +393,16 @@ export function upsertLines(
         next.character === cur.character &&
         next.style === cur.style &&
         next.notes === cur.notes &&
-        JSON.stringify(next.voice) === JSON.stringify(cur.voice);
+        JSON.stringify(next.voice) === JSON.stringify(cur.voice) &&
+        next.kind === cur.kind &&
+        next.startMs === cur.startMs &&
+        next.endMs === cur.endMs &&
+        next.section === cur.section;
       if (same) {
         unchanged++;
         continue;
       }
-      const spokenChanged = next.text !== cur.text || next.tashkeel !== cur.tashkeel;
+      const spokenChanged = next.text !== cur.text || next.tashkeel !== cur.tashkeel || next.kind !== cur.kind;
       // Word-by-word tashkeel and engine results belong to the old words.
       if (next.text !== cur.text) {
         d.prepare('UPDATE lines SET tashkeel_doc = NULL WHERE id = ?').run(cur.id);
@@ -329,7 +410,7 @@ export function upsertLines(
       }
       d.prepare(
         `UPDATE lines SET text = ?, tashkeel = ?, character = ?, style = ?, notes = ?, voice = ?, status = ?,
-         approved_take_id = ?, updated_at = ? WHERE id = ?`,
+         approved_take_id = ?, updated_at = ?, kind = ?, start_ms = ?, end_ms = ?, section = ? WHERE id = ?`,
       ).run(
         next.text,
         next.tashkeel ?? null,
@@ -340,6 +421,10 @@ export function upsertLines(
         spokenChanged ? 'draft' : cur.status,
         spokenChanged ? null : cur.approvedTakeId,
         now(),
+        next.kind,
+        next.startMs ?? null,
+        next.endMs ?? null,
+        next.section ?? null,
         cur.id,
       );
       updated++;
@@ -504,7 +589,9 @@ export function approveTake(takeId: string): Line {
   db()
     .prepare("UPDATE lines SET approved_take_id = ?, status = 'approved', updated_at = ? WHERE id = ?")
     .run(t.id, now(), t.lineId);
-  return getLine(t.lineId);
+  const line = getLine(t.lineId);
+  emit('take.approved', { projectId: line.projectId, key: line.key, takeId: t.id, provider: t.provider });
+  return line;
 }
 
 export function unapproveLine(lineId: string): Line {
@@ -531,7 +618,30 @@ export function deleteTake(takeId: string): void {
 
 /* ---------------------------------------------------------------- generation */
 
+/** Default generators for sound lines when the project names none. */
+export const SOUND_DEFAULTS: Record<Exclude<LineKind, 'speech'>, Voicing> = {
+  sfx: { provider: 'elevenlabs', model: '', voice: '' },
+  music: { provider: 'elevenlabs', model: '', voice: '' },
+};
+
 export function resolveVoicing(project: Project, line: Line, override?: Partial<Voicing>): Voicing {
+  if (line.kind && line.kind !== 'speech') {
+    // Sound lines: the project's generator for that kind ← line override ← one-run override. No cast.
+    const base = { ...SOUND_DEFAULTS[line.kind], ...(project.settings[line.kind] ?? {}) };
+    const v: Voicing = { ...base, ...(line.voice ?? {}), ...(override ?? {}) };
+    v.settings = { ...(base.settings ?? {}), ...(line.voice?.settings ?? {}), ...(override?.settings ?? {}) };
+    if (!v.model) {
+      try {
+        const about = provider(v.provider).about;
+        v.model = (line.kind === 'sfx' ? about?.sfxModel : about?.musicModel) ?? '';
+      } catch {
+        /* unknown provider: reported when generating */
+      }
+    }
+    v.voice = '';
+    delete v.style;
+    return v;
+  }
   const cast = line.character ? project.settings.cast[line.character] : undefined;
   const v: Voicing = { ...project.settings.voicing, ...(cast ?? {}), ...(line.voice ?? {}), ...(override ?? {}) };
   v.settings = {
@@ -551,7 +661,13 @@ export function spokenText(project: Project, line: Line): string {
 type Phonemes = { word: string; ipa: string }[];
 
 /** What is sent for a line with this voice: IPA for providers that take it, else replacements. */
-function spoken(projectId: string, text: string, v: Voicing): { text: string; phonemes: Phonemes } {
+function spoken(
+  projectId: string,
+  text: string,
+  v: Voicing,
+  kind: LineKind = 'speech',
+): { text: string; phonemes: Phonemes } {
+  if (kind !== 'speech') return { text: text.trim(), phonemes: [] };
   const takesIpa = (() => {
     try {
       return provider(v.provider).capabilities.includes('phonemes');
@@ -562,7 +678,7 @@ function spoken(projectId: string, text: string, v: Voicing): { text: string; ph
   return lexiconFor(text.trim(), projectId, takesIpa);
 }
 
-const hashOf = (v: Voicing, text: string, phonemes: Phonemes = []) =>
+const hashOf = (v: Voicing, text: string, phonemes: Phonemes = [], kind: LineKind = 'speech') =>
   crypto
     .createHash('sha256')
     .update(
@@ -575,6 +691,7 @@ const hashOf = (v: Voicing, text: string, phonemes: Phonemes = []) =>
         text,
         // Only part of the hash when used, so takes made before IPA existed stay cached.
         ...(phonemes.length ? [phonemes] : []),
+        ...(kind !== 'speech' ? [kind] : []),
       ]),
     )
     .digest('hex')
@@ -583,6 +700,7 @@ const hashOf = (v: Voicing, text: string, phonemes: Phonemes = []) =>
 export interface PlanItem {
   key: string;
   lineId: string;
+  kind: LineKind;
   text: string;
   voicing: Voicing;
   /** Lexicon words said from IPA (providers with the 'phonemes' capability). */
@@ -625,9 +743,11 @@ export function estimate(projectId: string, opts: SelectOptions = {}): Estimate 
   const p = getProject(projectId);
   const pricing = getAppSettings().pricing;
   const items: PlanItem[] = selectLines(p.id, opts.keys, opts.onlyMissing).map((line) => {
-    const voicing = resolveVoicing(p, line, opts.override);
-    const { text, phonemes } = spoken(p.id, line.tashkeel || line.text, voicing);
-    const hash = hashOf(voicing, text, phonemes);
+    // A one-run voice override is for speech; it would make no sense for a sound effect.
+    const voicing = resolveVoicing(p, line, line.kind === 'speech' ? opts.override : undefined);
+    const source = line.kind === 'speech' ? line.tashkeel || line.text : line.text;
+    const { text, phonemes } = spoken(p.id, source, voicing, line.kind);
+    const hash = hashOf(voicing, text, phonemes, line.kind);
     const cached = opts.force
       ? undefined
       : (db()
@@ -636,6 +756,7 @@ export function estimate(projectId: string, opts: SelectOptions = {}): Estimate 
     return {
       key: line.key,
       lineId: line.id,
+      kind: line.kind,
       text,
       voicing,
       ...(phonemes.length ? { phonemes } : {}),
@@ -716,8 +837,15 @@ export function classifyFailure(e: unknown): Failure {
  * A key that is out of quota rests for that model; an invalid key rests for all models.
  * A request error (bad text, bad voice) is the same for every key, so it stops at once.
  */
-async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes) {
+async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes, kind: LineKind = 'speech') {
   const prov = provider(v.provider);
+  if (kind !== 'speech') {
+    const fn = kind === 'sfx' ? prov.soundEffect : prov.music;
+    if (!fn)
+      throw new Error(
+        `${prov.label} cannot make ${kind === 'sfx' ? 'sound effects' : 'music'}. Pick another generator in the Voice tab.`,
+      );
+  }
   const keys = activeKeys(prov.id);
   if (!keys.length) throw new Error(`No API key for ${prov.label}. Add one in Settings → Providers.`);
   const first = lastModelThatWorked.get(`${v.provider}:${v.model}`) ?? v.model;
@@ -734,14 +862,25 @@ async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes) 
         }
         for (let attempt = 0; ; attempt++) {
           try {
-            const r = await prov.synthesize(k.value, {
-              text,
-              model,
-              voice: v.voice,
-              style: v.style || undefined,
-              settings: v.settings,
-              ...(phonemes?.length ? { phonemes } : {}),
-            });
+            const s = v.settings ?? {};
+            const r =
+              kind === 'speech'
+                ? await prov.synthesize(k.value, {
+                    text,
+                    model,
+                    voice: v.voice,
+                    style: v.style || undefined,
+                    settings: v.settings,
+                    ...(phonemes?.length ? { phonemes } : {}),
+                  })
+                : await (kind === 'sfx' ? prov.soundEffect : prov.music)?.call(prov, k.value, {
+                    prompt: text,
+                    model: model || undefined,
+                    durationSeconds: s.durationSeconds,
+                    loop: s.loop,
+                    promptInfluence: s.promptInfluence,
+                  });
+            if (!r) throw new Error('No audio returned.');
             lastModelThatWorked.set(`${v.provider}:${v.model}`, model);
             return { ...r, keyId: k.id };
           } catch (e) {
@@ -847,18 +986,7 @@ export async function generate(
   const p = getProject(projectId);
   const source = opts.source ?? 'ui';
   const est = estimate(p.id, opts);
-  if (source === 'mcp') {
-    if (!p.mcpEnabled) throw new Error(`Project "${p.name}" is not shared with MCP. Enable it in the app.`);
-    const s = getAppSettings();
-    if (est.chars > s['mcp.maxCharsPerCall'])
-      throw new Error(
-        `This would generate ${est.chars} characters; the MCP limit per call is ${s['mcp.maxCharsPerCall']}. Split the request or raise the limit in Settings.`,
-      );
-    if (usageToday('mcp') + est.chars > s['mcp.maxCharsPerDay'])
-      throw new Error(
-        `The daily MCP limit (${s['mcp.maxCharsPerDay']} characters) would be exceeded. Raise it in Settings.`,
-      );
-  }
+  guardRemote(p, source, est.chars);
   const results: GenerateResult[] = [];
   const queue = [...est.items];
   let done = 0;
@@ -880,11 +1008,40 @@ export async function generate(
   const n = Math.max(1, Math.min(getAppSettings().concurrency, 8));
   await Promise.all(Array.from({ length: n }, worker));
   touch(p.id);
+  emit('generation.completed', {
+    projectId: p.id,
+    project: p.name,
+    source,
+    generated: results.filter((r) => r.takeId && !r.cached).length,
+    reused: results.filter((r) => r.cached).length,
+    failed: results.filter((r) => r.error).map((r) => ({ key: r.key, error: r.error })),
+    chars: est.chars,
+  });
   return { results, estimate: est };
 }
 
+/**
+ * Generation asked for by an agent (MCP) or another program (HTTP API) is capped per call and per day,
+ * and only touches projects shared with them. The app and the CLI are the user at the keyboard.
+ */
+export function guardRemote(p: Project, source: Source, chars: number): void {
+  if (source !== 'mcp' && source !== 'api') return;
+  const label = source === 'mcp' ? 'MCP' : 'API';
+  if (!p.mcpEnabled)
+    throw new Error(`Project "${p.name}" is not shared with agents and the API. Turn it on in the app (Project tab).`);
+  const s = getAppSettings();
+  const perCall = s[`${source}.maxCharsPerCall`];
+  const perDay = s[`${source}.maxCharsPerDay`];
+  if (chars > perCall)
+    throw new Error(
+      `This would generate ${chars} characters; the ${label} limit per call is ${perCall}. Split the request or raise the limit in Settings.`,
+    );
+  if (usageToday(source) + chars > perDay)
+    throw new Error(`The daily ${label} limit (${perDay} characters) would be exceeded. Raise it in Settings.`);
+}
+
 async function generateOne(p: Project, it: PlanItem, source: Source): Promise<GenerateResult> {
-  const r = await synthWithFallback(it.voicing, it.text, it.phonemes);
+  const r = await synthWithFallback(it.voicing, it.text, it.phonemes, it.kind);
   const id = uid();
   const file = path.join(takesDir(p.id), `${id}.${r.ext}`);
   fs.writeFileSync(file, r.audio);
@@ -947,6 +1104,33 @@ export async function previewVoice(
   db()
     .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(v.provider, r.model, r.chars, 'ui', projectId ?? null, r.keyId, now());
+  return { file, mime: r.mime, cached: false };
+}
+
+/**
+ * One-off sound effect or music clip from a prompt (Voice lab "try it"), cached like previews and
+ * recorded in usage. Not exposed over MCP: agents make sounds as project lines through generate.
+ */
+export async function previewSound(
+  kind: 'sfx' | 'music',
+  v: Voicing,
+  prompt: string,
+): Promise<{ file: string; mime: string; cached: boolean }> {
+  const text = prompt.trim();
+  if (!text) throw new Error('Describe the sound first.');
+  if (!v.model) {
+    const about = provider(v.provider).about;
+    v = { ...v, model: (kind === 'sfx' ? about?.sfxModel : about?.musicModel) ?? '' };
+  }
+  const base = path.join(takesDir('_previews'), `${kind}-${hashOf(v, text, [], kind)}`);
+  for (const ext of ['mp3', 'wav', 'ogg', 'm4a'])
+    if (fs.existsSync(`${base}.${ext}`)) return { file: `${base}.${ext}`, mime: MIME_OF[ext] as string, cached: true };
+  const r = await synthWithFallback(v, text, undefined, kind);
+  const file = `${base}.${r.ext}`;
+  fs.writeFileSync(file, r.audio);
+  db()
+    .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(v.provider, r.model, r.chars, 'ui', null, r.keyId, now());
   return { file, mime: r.mime, cached: false };
 }
 
@@ -1080,5 +1264,186 @@ export async function exportProject(
       );
     }
   }
+  emit('export.completed', {
+    projectId: p.id,
+    project: p.name,
+    dir: prof.dir,
+    written: written.length,
+    skipped: skipped.length,
+    manifest: manifestPath ?? null,
+  });
   return { dir: prof.dir, written, skipped, manifest: manifestPath };
+}
+
+/* ----------------------------------------------------------- recorded takes */
+
+const MIME_OF: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  webm: 'audio/webm',
+  m4a: 'audio/mp4',
+  flac: 'audio/flac',
+};
+
+/**
+ * Keep audio that did not come from a provider as a take: a recording made in the app (a voice actor,
+ * a scratch track, a reference read) or a file someone sent. Saved as WAV so every tool can read it.
+ */
+export async function addAudioTake(
+  lineId: string,
+  audio: Buffer,
+  opts: {
+    ext: string;
+    provider?: string;
+    source?: Source;
+    approve?: boolean;
+    note?: string;
+    /** For takes made from other takes (splicing): kept with the take. */
+    model?: string | null;
+    voice?: string | null;
+    settings?: Record<string, unknown>;
+    textUsed?: string;
+    timings?: WordTiming[] | null;
+  },
+): Promise<Take> {
+  const line = getLine(lineId);
+  const id = uid();
+  const ext = opts.ext.toLowerCase().replace(/^\./, '');
+  if (!MIME_OF[ext]) throw new Error(`Unsupported audio type .${ext}`);
+  const dir = takesDir(line.projectId);
+  const raw = path.join(dir, `${id}.src.${ext}`);
+  fs.writeFileSync(raw, audio);
+  // Browsers record WebM/Opus; convert to a plain WAV that ffmpeg, editors and engines all accept.
+  let file = raw;
+  if (ext === 'webm' || ext === 'opus') {
+    file = path.join(dir, `${id}.wav`);
+    await processAudio(raw, file, { format: 'wav', mono: true, sampleRate: 48000 });
+    fs.rmSync(raw, { force: true });
+  } else {
+    const final = path.join(dir, `${id}.${ext}`);
+    fs.renameSync(raw, final);
+    file = final;
+  }
+  const finalExt = path.extname(file).slice(1);
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 24);
+  const dur = await durationMs(file);
+  db()
+    .prepare(
+      `INSERT INTO takes(id, line_id, provider, model, voice, settings, text_used, hash, file, mime, duration_ms, chars, timings, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+    )
+    .run(
+      id,
+      line.id,
+      opts.provider ?? 'recorded',
+      opts.model ?? null,
+      opts.voice ?? null,
+      JSON.stringify({ ...opts.settings, ...(opts.note ? { note: opts.note } : {}) }),
+      opts.textUsed ?? (line.tashkeel || line.text),
+      hash,
+      file,
+      MIME_OF[finalExt] ?? 'audio/wav',
+      dur,
+      opts.timings?.length ? JSON.stringify(opts.timings) : null,
+      opts.source ?? 'ui',
+      now(),
+    );
+  db()
+    .prepare(
+      "UPDATE lines SET status = CASE WHEN status = 'approved' THEN 'approved' ELSE 'generated' END, updated_at = ? WHERE id = ?",
+    )
+    .run(now(), line.id);
+  if (opts.approve) approveTake(id);
+  touch(line.projectId);
+  return getTake(id);
+}
+
+/** Bytes of a take's audio file (for the HTTP API and tools that cannot read the data folder). */
+export function takeAudio(takeId: string): { data: Buffer; mime: string; file: string } {
+  const t = getTake(takeId);
+  return { data: fs.readFileSync(t.file), mime: t.mime, file: t.file };
+}
+
+/* ------------------------------------------------------------- quick speech */
+
+/**
+ * Speech for any text, outside a project (OpenAI-compatible /v1/audio/speech, quick tries). Cached by
+ * voice and text like previews, recorded in usage, and capped for agents and the API like generate.
+ */
+export async function speak(
+  v: Voicing,
+  text: string,
+  opts: { source?: Source; projectId?: string } = {},
+): Promise<{ file: string; mime: string; cached: boolean; chars: number }> {
+  const source = opts.source ?? 'ui';
+  const t = text.trim();
+  if (!t) throw new Error('No text to speak.');
+  if (source === 'mcp' || source === 'api') {
+    const s = getAppSettings();
+    const perCall = s[`${source}.maxCharsPerCall`];
+    const perDay = s[`${source}.maxCharsPerDay`];
+    if (t.length > perCall) throw new Error(`Text is ${t.length} characters; the limit per call is ${perCall}.`);
+    if (usageToday(source) + t.length > perDay)
+      throw new Error(`The daily limit (${perDay} characters) would be exceeded.`);
+  }
+  const s = opts.projectId ? spoken(getProject(opts.projectId).id, t, v) : { text: t, phonemes: [] };
+  const base = path.join(takesDir('_previews'), hashOf(v, s.text, s.phonemes));
+  for (const ext of ['mp3', 'wav', 'ogg', 'm4a'])
+    if (fs.existsSync(`${base}.${ext}`))
+      return { file: `${base}.${ext}`, mime: MIME_OF[ext] as string, cached: true, chars: 0 };
+  const r = await synthWithFallback(v, s.text, s.phonemes);
+  const file = `${base}.${r.ext}`;
+  fs.writeFileSync(file, r.audio);
+  db()
+    .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(v.provider, r.model, r.chars, source, opts.projectId ?? null, r.keyId, now());
+  return { file, mime: r.mime, cached: false, chars: r.chars };
+}
+
+/** Key rotation for one-off calls that are not speech (voice design, cloning): same rules as generation. */
+export async function withProviderKeys<T>(
+  providerId: string,
+  model: string,
+  fn: (key: string) => Promise<T>,
+): Promise<T> {
+  const prov = provider(providerId);
+  const keys = activeKeys(prov.id);
+  if (!keys.length) throw new Error(`No API key for ${prov.label}. Add one in Settings → Providers.`);
+  let lastErr: unknown;
+  for (const k of keys) {
+    if (restingUntil(prov.id, k.id, model)) continue;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fn(k.value);
+      } catch (e) {
+        lastErr = e;
+        const f = classifyFailure(e);
+        if (f.kind === 'request') throw e;
+        if (f.kind === 'transient' && attempt < 2) {
+          await sleep(3000 * (attempt + 1));
+          continue;
+        }
+        markKey(prov.id, k.id, f.kind === 'auth' ? '' : model, now() + f.restMs, errText(e));
+        break;
+      }
+    }
+  }
+  throw lastErr ?? new Error(`All ${prov.label} keys are resting. Add another key or try later.`);
+}
+
+/** Record paid use that did not make a take (voice design previews, cloning). */
+export function recordUsage(u: {
+  provider: string;
+  model?: string | null;
+  chars: number;
+  source: Source;
+  projectId?: string | null;
+}): void {
+  db()
+    .prepare(
+      'INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, NULL, ?)',
+    )
+    .run(u.provider, u.model ?? null, u.chars, u.source, u.projectId ?? null, now());
 }

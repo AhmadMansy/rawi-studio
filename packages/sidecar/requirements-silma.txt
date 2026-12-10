@@ -1,0 +1,28 @@
+# SILMA TTS (SILMA AI): MIT code, Apache-2.0 weights. Checked 2026-12-10 (PyPI silma-tts 1.0.5,
+# github.com/SILMA-AI/silma-tts, huggingface.co/silma-ai/silma-tts).
+# silma-tts and catt-tashkeel themselves are in requirements-silma-nodeps.txt and install with --no-deps:
+# silma-tts declares nemo_text_processing, which needs pynini (OpenFst) and has wheels only for Linux x86_64,
+# and catt-tashkeel declares onnxruntime-gpu, which has no macOS wheels. This list is what silma_tts.api
+# imports at run time, minus NeMo (Rawi spells numbers with num2words instead) and the Gradio demo.
+# torch / torchaudio / transformers / numpy / librosa / safetensors match requirements-chatterbox.txt,
+# so both engines share the one environment.
+torch==2.6.0
+torchaudio==2.6.0
+numpy>=1.24,<=1.26.4
+transformers==5.2.0
+librosa==0.11.0
+safetensors==0.5.3
+x-transformers>=1.31.14,<3
+vocos==0.1.0
+torchdiffeq==0.2.5
+cached-path>=1.6,<2
+hydra-core>=1.3,<1.4
+pydub==0.25.1
+soundfile>=0.12
+matplotlib>=3.7
+tqdm>=4.65
+huggingface-hub
+# CATT tashkeel (Apache-2.0) runs on the CPU build of ONNX Runtime.
+onnxruntime>=1.20
+# Numbers to words for Arabic and English (LGPL-2.1, pure Python), in place of NeMo text normalisation.
+num2words==0.5.14

@@ -90,7 +90,44 @@ export interface ProjectSettings {
   voicing: Voicing;
   cast: Record<string, Partial<Voicing>>;
   export: ExportProfile;
+  /** Default generator for sound-effect lines (kind 'sfx'). Model/voice may be empty. */
+  sfx?: Partial<Voicing>;
+  /** Default generator for music lines (kind 'music'). */
+  music?: Partial<Voicing>;
+  /** Where this project came from, when it was made by translating another one (same keys). */
+  translatedFrom?: { projectId: string; language: string; engine: string; at: number };
+  /** Assembling all clips into one file (dub track, audiobook, scene). */
+  assemble?: AssembleProfile;
 }
+
+/**
+ * sequence: clips one after another with a gap (audiobooks, playlists); a new section starts a chapter.
+ * timeline: each clip at its cue time (dubbing over a video or a subtitle track).
+ */
+export interface AssembleProfile {
+  mode: 'sequence' | 'timeline';
+  /** sequence: silence between clips, and extra silence before a new section. */
+  gapMs?: number;
+  sectionGapMs?: number;
+  /** timeline: speed a clip up (up to maxTempo) when it is longer than its cue. */
+  fitToCue?: boolean;
+  maxTempo?: number;
+  /** timeline: an original audio/video file to mix under the voice, at this level (dB, e.g. -18). */
+  bedFile?: string;
+  bedGainDb?: number;
+  format: AudioFormat;
+  bitrateKbps?: number;
+  sampleRate?: number;
+  loudnessLufs?: number;
+  /** sequence: write chapter markers (m4a/m4b) and a chapters JSON next to the file. */
+  chapters?: boolean;
+  /** Output file; default <export dir>/<project>.<ext>. */
+  out?: string;
+}
+
+/** speech: spoken by a voice. sfx: a sound effect from the text as a prompt. music: music from the text. */
+export type LineKind = 'speech' | 'sfx' | 'music';
+export const LINE_KINDS: LineKind[] = ['speech', 'sfx', 'music'];
 
 export interface Project {
   id: string;
@@ -118,6 +155,12 @@ export interface Line {
   approvedTakeId: string | null;
   sort: number;
   updatedAt: number;
+  kind: LineKind;
+  /** Cue on a timeline (subtitles, dubbing), in ms. */
+  startMs: number | null;
+  endMs: number | null;
+  /** Chapter, scene or screen the line belongs to. */
+  section: string | null;
 }
 
 export interface Take {
@@ -184,4 +227,5 @@ export interface TakeQa {
   flags: QaFlag[];
 }
 
-export type Source = 'ui' | 'mcp' | 'cli';
+/** Who asked: the app, Claude/agents over MCP, the command line, or the local HTTP API. */
+export type Source = 'ui' | 'mcp' | 'cli' | 'api';

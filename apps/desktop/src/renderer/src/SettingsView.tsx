@@ -1,19 +1,36 @@
 import { useEffect, useState } from 'react';
 import { type AppSettings, api } from './api.ts';
+import { Icon, type IconName } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
 import { LocalAppPanel } from './LocalApp.tsx';
-import { cleanError, Field, useLoad, useToast } from './ui.tsx';
+import { LocalModelsSection } from './LocalModels.tsx';
+import { useNav } from './nav.ts';
+import { UpdatesSection } from './Updates.tsx';
+import { cleanError, Field, PageHeader, ProgressBar, Segmented, useLoad, useToast } from './ui.tsx';
+
+function SectionHead({ icon, title, hint }: { icon: IconName; title: string; hint?: string }) {
+  return (
+    <div className="section-head">
+      <span className="card-icon">
+        <Icon name={icon} size={16} />
+      </span>
+      <div className="grow">
+        <h3>{title}</h3>
+        {hint && <p className="small muted">{hint}</p>}
+      </div>
+    </div>
+  );
+}
 
 export function SettingsView() {
   const { t, lang, setLang } = useI18n();
-  const _toast = useToast();
+  const nav = useNav();
   const [providers, reloadProviders] = useLoad(() => api.providers(), []);
   const [services, reloadServices] = useLoad(() => api.keyServices(), []);
   const [info] = useLoad(() => api.appInfo(), []);
   const [today] = useLoad(() => api.usageToday(), []);
   const [summary] = useLoad(() => api.usageSummary(30), []);
   const [settings, setSettings] = useState<AppSettings>();
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     api.getAppSettings().then(setSettings);
@@ -23,15 +40,63 @@ export function SettingsView() {
     setSettings(await api.setAppSettings(patch));
   };
 
-  const mcpCmd = info ? `claude mcp add --scope user rawi-studio -- node "${info.cliPath}" mcp` : '';
+  const limit = (k: 'mcp.maxCharsPerCall' | 'mcp.maxCharsPerDay' | 'api.maxCharsPerCall' | 'api.maxCharsPerDay') =>
+    settings && (
+      <input
+        type="number"
+        min={0}
+        step={500}
+        value={settings[k]}
+        onChange={(e) => saveSettings({ [k]: Number(e.target.value) })}
+      />
+    );
 
   return (
     <div className="page settings">
-      <h1>{t('settings')}</h1>
+      <PageHeader icon="settings" title={t('settings')} subtitle={t('settingsSubtitle')} />
 
       <section className="card">
-        <h3>{t('providersTitle')}</h3>
-        <p className="small muted">{t('keysOrderHint')}</p>
+        <SectionHead icon="sun" title={t('appearance')} />
+        <div className="settings-rows">
+          <div className="setting-row">
+            <div className="grow">
+              <div className="strong">{t('theme')}</div>
+              <div className="small muted">{t('themeHint')}</div>
+            </div>
+            <Segmented
+              label={t('theme')}
+              value={nav.theme}
+              onChange={nav.setTheme}
+              options={[
+                { value: 'system', label: t('themeSystem'), icon: 'monitor' },
+                { value: 'light', label: t('themeLight'), icon: 'sun' },
+                { value: 'dark', label: t('themeDark'), icon: 'moon' },
+              ]}
+            />
+          </div>
+          <div className="setting-row">
+            <div className="grow">
+              <div className="strong">{t('language')}</div>
+              <div className="small muted">{t('languageHint')}</div>
+            </div>
+            <Segmented
+              label={t('language')}
+              value={lang}
+              onChange={(l) => {
+                setLang(l);
+                saveSettings({ uiLanguage: l });
+              }}
+              options={[
+                { value: 'ar', label: 'العربية' },
+                { value: 'en', label: 'English' },
+              ]}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="card">
+        <SectionHead icon="key" title={t('providersTitle')} hint={t('keysOrderHint')} />
         {providers?.map((p) => (
           <ProviderKeys key={p.id} provider={p} onChange={reloadProviders} />
         ))}
@@ -42,68 +107,64 @@ export function SettingsView() {
         ))}
       </section>
 
+      <LocalModelsSection
+        head={<SectionHead icon="monitor" title={t('localModelsTitle')} hint={t('localModelsHint')} />}
+      />
+
       <section className="card">
-        <h3>{t('mcpTitle')}</h3>
-        <p className="muted">{t('mcpHint')}</p>
-        <div className="row">
-          <code className="grow cmd" dir="ltr">
-            {mcpCmd}
-          </code>
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(mcpCmd);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-          >
-            {copied ? t('copied') : t('copy')}
+        <SectionHead icon="plug" title={t('agentsTitle')} hint={t('agentsHint')} />
+        <div className="callout">
+          <Icon name="info" size={16} />
+          <span className="grow">{t('connectMoved')}</span>
+          <button type="button" onClick={() => nav.go({ kind: 'connect' })}>
+            {t('openConnect')}
+            <Icon name="arrow" size={14} />
           </button>
         </div>
         {settings && (
-          <>
-            <h4>{t('mcpLimits')}</h4>
-            <div className="grid3">
-              <Field label={t('perCall')}>
-                <input
-                  type="number"
-                  value={settings['mcp.maxCharsPerCall']}
-                  onChange={(e) => saveSettings({ 'mcp.maxCharsPerCall': Number(e.target.value) })}
-                />
-              </Field>
-              <Field label={t('perDay')}>
-                <input
-                  type="number"
-                  value={settings['mcp.maxCharsPerDay']}
-                  onChange={(e) => saveSettings({ 'mcp.maxCharsPerDay': Number(e.target.value) })}
-                />
-              </Field>
-            </div>
-          </>
+          <div className="grid2 limits">
+            <fieldset className="limit-box">
+              <legend>{t('mcpLimits')}</legend>
+              <div className="grid2">
+                <Field label={t('perCall')}>{limit('mcp.maxCharsPerCall')}</Field>
+                <Field label={t('perDay')}>{limit('mcp.maxCharsPerDay')}</Field>
+              </div>
+              {today && (
+                <>
+                  <div className="row small">
+                    <span className="grow muted">{t('usedTodayShort')}</span>
+                    <bdi className="mono">
+                      {today.mcp.toLocaleString()} / {settings['mcp.maxCharsPerDay'].toLocaleString()}
+                    </bdi>
+                  </div>
+                  <ProgressBar
+                    value={today.mcp}
+                    max={settings['mcp.maxCharsPerDay']}
+                    size="sm"
+                    label={t('mcpLimits')}
+                  />
+                </>
+              )}
+            </fieldset>
+            <fieldset className="limit-box">
+              <legend>{t('apiLimitsTitle')}</legend>
+              <div className="grid2">
+                <Field label={t('perCall')}>{limit('api.maxCharsPerCall')}</Field>
+                <Field label={t('perDay')}>{limit('api.maxCharsPerDay')}</Field>
+              </div>
+            </fieldset>
+          </div>
         )}
         {today && (
-          <p className="muted">
+          <p className="muted small">
             {t('usedToday', { all: today.all.toLocaleString(), mcp: today.mcp.toLocaleString() })}
           </p>
         )}
       </section>
 
       <section className="card">
-        <h3>{t('generalTitle')}</h3>
+        <SectionHead icon="activity" title={t('generalTitle')} />
         <div className="grid3">
-          <Field label={t('language')}>
-            <select
-              value={lang}
-              onChange={(e) => {
-                const l = e.target.value as 'ar' | 'en';
-                setLang(l);
-                saveSettings({ uiLanguage: l });
-              }}
-            >
-              <option value="ar">العربية</option>
-              <option value="en">English</option>
-            </select>
-          </Field>
           {settings && (
             <Field label={t('concurrency')}>
               <input
@@ -153,13 +214,15 @@ export function SettingsView() {
         {info && (
           <p className="muted small">
             {t('dataFolder')}:{' '}
-            <button type="button" className="link mono" onClick={() => api.openFolder(info.dataDir)}>
+            <button type="button" className="link mono" dir="ltr" onClick={() => api.openFolder(info.dataDir)}>
               {info.dataDir}
             </button>{' '}
-            · v{info.version}
+            · <bdi>v{info.version}</bdi>
           </p>
         )}
       </section>
+
+      <UpdatesSection head={<SectionHead icon="refresh" title={t('updatesTitle')} hint={t('updatesHint')} />} />
     </div>
   );
 }
@@ -198,6 +261,7 @@ function ProviderKeys({ provider: p, onChange }: { provider: ProviderSummary; on
   return (
     <div className="provider-block">
       <div className="row">
+        <span className={`provider-dot${p.hasKey || !p.needsKey ? ' on' : ''}`} aria-hidden />
         <strong className="grow">{p.label}</strong>
         {!p.needsKey ? (
           <>
@@ -316,7 +380,7 @@ function ProviderKeys({ provider: p, onChange }: { provider: ProviderSummary; on
                       disabled={pos <= 0}
                       onClick={() => act(() => api.moveKey(k.id, -1))}
                     >
-                      ↑
+                      <Icon name="arrowUp" size={14} />
                     </button>
                     <button
                       type="button"
@@ -326,7 +390,7 @@ function ProviderKeys({ provider: p, onChange }: { provider: ProviderSummary; on
                       disabled={pos >= stored.length - 1}
                       onClick={() => act(() => api.moveKey(k.id, 1))}
                     >
-                      ↓
+                      <Icon name="arrowDown" size={14} />
                     </button>
                     <label className="check">
                       <input

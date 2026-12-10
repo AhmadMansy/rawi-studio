@@ -1,7 +1,9 @@
 import { words } from '@rawi/core/arabic';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Project, type QaFlag, takeUrl, type WordTiming } from './api.ts';
+import { Icon } from './Icons.tsx';
 import { type Key, useI18n } from './i18n.ts';
+import { SpliceWords } from './SpliceWords.tsx';
 import { cleanError, Field, useLoad, useToast } from './ui.tsx';
 
 type Item = Awaited<ReturnType<typeof api.reviewQueue>>[number];
@@ -136,7 +138,7 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
                     {x.flags.length ? (
                       <span className="chip small failed on">{x.flags.length}</span>
                     ) : (
-                      <span className="small muted">{x.checked ? '✓' : '·'}</span>
+                      <span className="small muted">{x.checked ? <Icon name="check" size={14} /> : '·'}</span>
                     )}
                   </span>
                   <span className="arabic-line" dir="auto">
@@ -250,6 +252,12 @@ function ReviewItem({
       {item.take.qa?.timingsFrom && (
         <p className="small muted">{t('timingsFrom', { from: item.take.qa.timingsFrom })}</p>
       )}
+      <details className="splice-box">
+        <summary>
+          <Icon name="scissors" size={14} /> {t('spliceTitle')}
+        </summary>
+        <SpliceWords lineId={item.lineId} take={item.take} onDone={onChanged} />
+      </details>
       <div className="row wrap">
         {item.flags.length ? (
           item.flags.map((f) => (
@@ -383,7 +391,7 @@ function Waveform({
   return (
     <div className="waveform" dir="ltr">
       <button type="button" className="icon-btn" onClick={toggle} aria-label={playing ? t('pause') : t('play')}>
-        {playing ? '■' : '▶'}
+        <Icon name={playing ? 'stop' : 'play'} size={14} />
       </button>
       <div className="wave-area">
         <canvas

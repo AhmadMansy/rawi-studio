@@ -1,7 +1,21 @@
 import Papa from 'papaparse';
 import YAML from 'yaml';
 
-export type ImportFormat = 'auto' | 'text' | 'csv' | 'tsv' | 'json' | 'yaml' | 'srt' | 'markdown';
+import type { LineKind } from './types.ts';
+
+export type ImportFormat = 'auto' | 'text' | 'csv' | 'tsv' | 'json' | 'yaml' | 'srt' | 'vtt' | 'markdown' | 'book';
+export const IMPORT_FORMATS: ImportFormat[] = [
+  'auto',
+  'text',
+  'csv',
+  'tsv',
+  'json',
+  'yaml',
+  'srt',
+  'vtt',
+  'markdown',
+  'book',
+];
 
 export interface ScriptLine {
   key: string;
@@ -10,6 +24,12 @@ export interface ScriptLine {
   style?: string;
   notes?: string;
   voice?: string;
+  kind?: LineKind;
+  /** Cue on a timeline, in ms (subtitles, dubbing). */
+  startMs?: number;
+  endMs?: number;
+  /** Chapter, scene or screen. */
+  section?: string;
 }
 
 /** Which column/field holds what. Unset fields are guessed from common names. */
@@ -20,16 +40,49 @@ export interface FieldMapping {
   style?: string;
   notes?: string;
   voice?: string;
+  kind?: string;
+  start?: string;
+  end?: string;
+  section?: string;
 }
 
 const GUESS: Record<keyof FieldMapping, string[]> = {
   key: ['key', 'id', 'name', 'slug', 'file', 'filename', 'المفتاح'],
-  text: ['text', 'ar', 'arabic', 'en', 'content', 'line', 'script', 'value', 'النص'],
+  text: ['text', 'ar', 'arabic', 'en', 'content', 'line', 'script', 'value', 'prompt', 'النص'],
   character: ['character', 'speaker', 'role', 'cast', 'الشخصية'],
   style: ['style', 'tone', 'direction', 'emotion', 'الأسلوب'],
   notes: ['notes', 'note', 'comment', 'ملاحظات'],
   voice: ['voice', 'voice_id', 'الصوت'],
+  kind: ['kind', 'type', 'النوع'],
+  start: ['start', 'start_ms', 'startms', 'in', 'from', 'begin', 'البداية'],
+  end: ['end', 'end_ms', 'endms', 'out', 'to', 'النهاية'],
+  section: ['section', 'chapter', 'scene', 'screen', 'الفصل', 'المشهد'],
 };
+
+/** "01:02:03,500", "02:03.5", "1:02" or plain milliseconds → ms. */
+export function parseTimecode(v: string | undefined): number | undefined {
+  if (v === undefined) return undefined;
+  const s = v.trim();
+  if (!s) return undefined;
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(Number(s));
+  const m = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/);
+  if (!m) return undefined;
+  const ms = m[4] ? Number(m[4].padEnd(3, '0')) : 0;
+  return ((Number(m[1] ?? 0) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 + ms;
+}
+
+const KIND_NAMES: Record<string, LineKind> = {
+  speech: 'speech',
+  voice: 'speech',
+  line: 'speech',
+  sfx: 'sfx',
+  sound: 'sfx',
+  'sound effect': 'sfx',
+  effect: 'sfx',
+  music: 'music',
+  song: 'music',
+};
+const kindOf = (v?: string): LineKind | undefined => (v ? KIND_NAMES[v.trim().toLowerCase()] : undefined);
 
 export function detectFormat(content: string, fileName?: string): Exclude<ImportFormat, 'auto'> {
   const ext = fileName?.split('.').pop()?.toLowerCase();
@@ -38,6 +91,7 @@ export function detectFormat(content: string, fileName?: string): Exclude<Import
   if (ext === 'json') return 'json';
   if (ext === 'yaml' || ext === 'yml') return 'yaml';
   if (ext === 'srt') return 'srt';
+  if (ext === 'vtt') return 'vtt';
   if (ext === 'md' || ext === 'markdown') return 'markdown';
   const t = content.trimStart();
   if (t.startsWith('{') || t.startsWith('[')) {
@@ -50,6 +104,7 @@ export function detectFormat(content: string, fileName?: string): Exclude<Import
     }
   }
   if (/^\d+\s*\r?\n\d\d:\d\d:\d\d[,.]\d{3} -->/.test(t)) return 'srt';
+  if (/^WEBVTT/.test(t)) return 'vtt';
   const first = t.split(/\r?\n/, 1)[0] ?? '';
   if (first.includes('\t')) return 'tsv';
   if (
@@ -79,7 +134,7 @@ function fromRows(rows: Record<string, unknown>[], mapping: FieldMapping): Scrip
   return rows
     .map((row, i) => {
       const text = pick(row, 'text', mapping) ?? '';
-      return {
+      const line: ScriptLine = {
         key: pick(row, 'key', mapping) ?? slug(i),
         text,
         character: pick(row, 'character', mapping),
@@ -87,6 +142,16 @@ function fromRows(rows: Record<string, unknown>[], mapping: FieldMapping): Scrip
         notes: pick(row, 'notes', mapping),
         voice: pick(row, 'voice', mapping),
       };
+      // Optional columns: only set when present, so older imports keep their shape.
+      const kind = kindOf(pick(row, 'kind', mapping));
+      const startMs = parseTimecode(pick(row, 'start', mapping));
+      const endMs = parseTimecode(pick(row, 'end', mapping));
+      const section = pick(row, 'section', mapping);
+      if (kind) line.kind = kind;
+      if (startMs !== undefined) line.startMs = startMs;
+      if (endMs !== undefined) line.endMs = endMs;
+      if (section) line.section = section;
+      return line;
     })
     .filter((l) => l.text);
 }
@@ -150,29 +215,130 @@ export function parseScript(
       return fromRows(r.data, mapping);
     }
     case 'srt':
-      return content
-        .trim()
-        .split(/\r?\n\s*\r?\n/)
-        .map((block) => block.split(/\r?\n/))
-        .filter((b) => b.length >= 3)
-        .map((b) => ({
-          key: `cue_${(b[0] ?? '').trim().padStart(3, '0')}`,
-          text: b.slice(2).join(' ').trim(),
-          notes: b[1],
-        }));
+    case 'vtt':
+      return parseCues(content, f);
+    case 'book':
+      return narrationLines([{ title: '', text: content }]);
     case 'markdown':
-    case 'text':
+    case 'text': {
+      // Markdown headings still become lines (they are read out), and also name the section of what follows.
+      let section: string | undefined;
       return content
         .split(/\r?\n/)
-        .map((l) => (f === 'markdown' ? l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/^#+\s+/, '') : l).trim())
-        .filter(Boolean)
-        .map((line, i) => {
+        .map((raw) => {
+          const heading = f === 'markdown' ? raw.match(/^\s*#+\s+(.+)$/) : null;
+          if (heading) section = (heading[1] as string).trim();
+          const l = (f === 'markdown' ? raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/^#+\s+/, '') : raw).trim();
+          return { l, section };
+        })
+        .filter((x) => x.l)
+        .map(({ l: line, section: sec }, i): ScriptLine => {
           // "key: text", "key<TAB>text" or "[Character] text"
           const kv = line.match(/^([A-Za-z][\w.-]{0,63})\s*(?::|\t|=)\s*(.+)$/);
           const cast = line.match(/^\[([^\]]+)\]\s*(.+)$/);
-          if (kv) return { key: kv[1] as string, text: (kv[2] as string).trim() };
-          if (cast) return { key: slug(i), text: (cast[2] as string).trim(), character: cast[1] };
-          return { key: slug(i), text: line };
+          const out: ScriptLine = kv
+            ? { key: kv[1] as string, text: (kv[2] as string).trim() }
+            : cast
+              ? { key: slug(i), text: (cast[2] as string).trim(), character: cast[1] }
+              : { key: slug(i), text: line };
+          // "[SFX] door creaks" / "[Music] calm piano" make sound lines.
+          const k = cast ? kindOf(cast[1]) : undefined;
+          if (k && k !== 'speech') {
+            out.kind = k;
+            delete out.character;
+          }
+          if (sec && f === 'markdown') out.section = sec;
+          return out;
         });
+    }
   }
+}
+
+/* --------------------------------------------------------------- subtitles */
+
+const CUE_TIME = /(\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}/g;
+
+/** SRT and WebVTT: one line per cue, with its start and end. Tags (<i>, {\an8}) are dropped. */
+function parseCues(content: string, f: 'srt' | 'vtt'): ScriptLine[] {
+  const blocks = content
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .split(/\r?\n\s*\r?\n/)
+    .map((b) => b.split(/\r?\n/));
+  const out: ScriptLine[] = [];
+  for (const b of blocks) {
+    const at = b.findIndex((l) => l.includes('-->'));
+    if (at < 0) continue;
+    const times = (b[at] as string).match(CUE_TIME) ?? [];
+    const text = b
+      .slice(at + 1)
+      .join(' ')
+      .replace(/<[^>]+>|\{[^}]+\}/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) continue;
+    const id = at > 0 ? (b[at - 1] as string).trim() : '';
+    const n = out.length + 1;
+    const key = f === 'srt' && /^\d+$/.test(id) ? `cue_${id.padStart(3, '0')}` : `cue_${String(n).padStart(3, '0')}`;
+    // Speaker labels: "<v Fox>text" (WebVTT) or "FOX: text".
+    const voiceTag = (b
+      .slice(at + 1)
+      .join(' ')
+      .match(/<v(?:\.[\w.]+)?\s+([^>]+)>/) ?? [])[1];
+    out.push({
+      key,
+      text,
+      notes: (b[at] as string).trim(),
+      ...(voiceTag ? { character: voiceTag.trim() } : {}),
+      ...(times[0] ? { startMs: parseTimecode(times[0]) } : {}),
+      ...(times[1] ? { endMs: parseTimecode(times[1]) } : {}),
+    });
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ books */
+
+/**
+ * Long prose for narration (audiobooks, stories): one line per paragraph, long paragraphs split at
+ * sentence ends so no line is longer than maxChars (providers cap a request). Keys are ch01_p001.
+ */
+export function narrationLines(chapters: { title: string; text: string }[], maxChars = 1200): ScriptLine[] {
+  const out: ScriptLine[] = [];
+  chapters.forEach((ch, ci) => {
+    const section = ch.title || (chapters.length > 1 ? `Chapter ${ci + 1}` : undefined);
+    const prefix = `ch${String(ci + 1).padStart(2, '0')}`;
+    let n = 0;
+    const push = (text: string) =>
+      out.push({ key: `${prefix}_p${String(++n).padStart(3, '0')}`, text, ...(section ? { section } : {}) });
+    if (ch.title) push(ch.title);
+    for (const para of ch.text.split(/\r?\n\s*\r?\n/)) {
+      const p = para.replace(/\s+/g, ' ').trim();
+      if (!p) continue;
+      for (const chunk of splitSentences(p, maxChars)) push(chunk);
+    }
+  });
+  return out;
+}
+
+/** Split at sentence ends (Latin and Arabic punctuation), packing sentences up to max characters. */
+export function splitSentences(text: string, max: number): string[] {
+  if (text.length <= max) return [text];
+  const sentences = text.match(/[^.!?؟۔…]+[.!?؟۔…]+["'»”)]*\s*|[^.!?؟۔…]+$/g) ?? [text];
+  const out: string[] = [];
+  let cur = '';
+  for (const s of sentences) {
+    if (cur && (cur + s).length > max) {
+      out.push(cur.trim());
+      cur = '';
+    }
+    if (s.length > max) {
+      // One very long sentence: cut at commas or spaces.
+      for (const piece of s.match(new RegExp(`.{1,${max}}(?:[,،;؛]\\s|\\s|$)`, 'g')) ?? [s]) out.push(piece.trim());
+      continue;
+    }
+    cur += s;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out.filter(Boolean);
 }

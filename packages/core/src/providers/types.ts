@@ -16,7 +16,15 @@ export type Capability =
   /** A named emotion or speaking style from Provider.emotions (settings.emotion). */
   | 'emotion'
   /** Exact pronunciations (IPA) for lexicon words (SynthRequest.phonemes). */
-  | 'phonemes';
+  | 'phonemes'
+  /** A new voice from a text description (Provider.designVoice). */
+  | 'voiceDesign'
+  /** A new voice from recordings of a real person, with their consent (Provider.cloneVoice). */
+  | 'voiceClone'
+  /** Sound effects from a text prompt (Provider.soundEffect). */
+  | 'soundEffects'
+  /** Music from a text prompt (Provider.music). */
+  | 'music';
 
 export interface ModelInfo {
   id: string;
@@ -47,6 +55,78 @@ export interface VoiceSettings {
   seed?: number;
   languageCode?: string;
   emotion?: string;
+  /** Sound effects and music: length of the clip in seconds (provider limits apply). */
+  durationSeconds?: number;
+  /** Sound effects: make a seamless loop where the provider supports it. */
+  loop?: boolean;
+  /** Sound effects: how closely to follow the prompt (0–1). */
+  promptInfluence?: number;
+}
+
+/** A clip of audio given to a provider (cloning samples). */
+export interface AudioInput {
+  data: Buffer;
+  mime: string;
+  name: string;
+}
+
+export interface VoiceDesignRequest {
+  /** What the voice sounds like: gender, age, accent, pitch, character, mood. */
+  description: string;
+  /** What the previews say. Providers that need a minimum length get a default sentence. */
+  text?: string;
+  model?: string;
+  /** Language of the preview text (ISO 639-1), when the provider takes it. */
+  language?: string;
+  seed?: number;
+}
+
+/** One candidate voice from a description, not saved yet. */
+export interface DesignedVoice {
+  /** Pass to saveDesignedVoice to keep it. */
+  previewId: string;
+  audio: Buffer;
+  mime: string;
+  ext: string;
+  durationMs?: number;
+  /**
+   * What the provider needs to save this candidate later, when the design call is stateless
+   * (no secrets). Rawi keeps it next to the preview so saving works from another process too.
+   */
+  state?: Record<string, unknown>;
+}
+
+export interface SaveDesignInput {
+  previewId: string;
+  name: string;
+  description: string;
+  /** The candidate's preview audio and state, as kept by Rawi (when it still has them). */
+  preview?: { audio: Buffer; mime: string };
+  state?: Record<string, unknown>;
+}
+
+export interface CloneRequest {
+  name: string;
+  description?: string;
+  /** Clean recordings of the speaker; providers document their own minimum and maximum. */
+  files: AudioInput[];
+  /** Language of the recordings (ISO 639-1). */
+  language?: string;
+  /** Ask the provider to remove background noise where it can. */
+  removeNoise?: boolean;
+  /** What is said in the recordings, when known (some providers clone more faithfully with it). */
+  transcript?: string;
+}
+
+export interface SoundRequest {
+  /** What to hear: "a wooden door creaks open slowly". */
+  prompt: string;
+  model?: string;
+  durationSeconds?: number;
+  loop?: boolean;
+  promptInfluence?: number;
+  /** Music: no vocals. */
+  instrumental?: boolean;
 }
 
 export interface SynthRequest {
@@ -113,6 +193,33 @@ export interface Provider {
   usage?(key: string): Promise<UsageInfo>;
   /** Cheap call that fails when the key is invalid. */
   verifyKey?(key: string): Promise<void>;
+
+  /** Where the text and audio go, shown next to the provider (privacy, local or cloud). */
+  about?: ProviderAbout;
+  /** Voice design (capability 'voiceDesign'): candidate voices from a description. */
+  designVoice?(key: string, req: VoiceDesignRequest): Promise<DesignedVoice[]>;
+  /** Keep one designed candidate as a voice of the account; returns it as listVoices would. */
+  saveDesignedVoice?(key: string, input: SaveDesignInput): Promise<VoiceInfo>;
+  /** Voice cloning (capability 'voiceClone'). The caller has checked the speaker's consent. */
+  cloneVoice?(key: string, req: CloneRequest): Promise<VoiceInfo>;
+  /** Remove a voice this account created (designed or cloned). */
+  deleteVoice?(key: string, voiceId: string): Promise<void>;
+  /** Sound effect from a prompt (capability 'soundEffects'). `chars` is the prompt length. */
+  soundEffect?(key: string, req: SoundRequest): Promise<SynthResult>;
+  /** Music from a prompt (capability 'music'). */
+  music?(key: string, req: SoundRequest): Promise<SynthResult>;
+}
+
+export interface ProviderAbout {
+  /** Runs on this computer: text and audio never leave it. */
+  local?: boolean;
+  /** Short notes: data use, retention, languages, licence of local models. */
+  notes?: string;
+  /** Default models for sound effects and music, when the provider has them. */
+  sfxModel?: string;
+  musicModel?: string;
+  /** Endpoint the adapter talks to, for providers whose address is configurable. */
+  configurableEndpoint?: boolean;
 }
 
 export class ProviderError extends Error {

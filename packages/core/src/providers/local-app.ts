@@ -76,7 +76,13 @@ export function pickAsset<T extends { name: string }>(
   arch: string = process.arch,
 ): T | undefined {
   const by = (re: RegExp) => assets.filter((a) => re.test(a.name) && !/\.blockmap$/i.test(a.name));
-  if (platform === 'win32') return by(/\.exe$/i)[0];
+  if (platform === 'win32') {
+    // Releases may ship one installer per architecture (…-win-x64.exe, …-win-arm64.exe).
+    const exes = by(/\.exe$/i);
+    return (
+      (arch === 'arm64' ? exes.find((a) => /arm64/i.test(a.name)) : exes.find((a) => !/arm64/i.test(a.name))) ?? exes[0]
+    );
+  }
   if (platform === 'darwin') {
     const dmgs = by(/\.dmg$/i);
     return dmgs.find((a) => (arch === 'arm64' ? /arm64/i : /x64|intel/i).test(a.name)) ?? dmgs[0];

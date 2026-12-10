@@ -1,11 +1,18 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as core from '@rawi/core';
 
 const HELP = `Rawi Studio CLI
 
-  rawi mcp                                   run the MCP server on stdio (for Claude)
+  rawi mcp                                   run the MCP server on stdio (any MCP client)
+  rawi serve [--port 3917]                   local HTTP API: REST, OpenAI-compatible /v1/audio/speech,
+                                             MCP over HTTP at /mcp (token: rawi api token)
+  rawi api token [--rotate]                  show (or replace) the local API token
+  rawi connect [client] [--http] [--install|--uninstall]
+                                             MCP setup for Claude Code/Desktop, Cursor, VS Code, Windsurf,
+                                             Codex, Gemini CLI, Zed, LM Studio…: prints the config or writes it
   rawi projects                              list projects
   rawi create <name> [--lang ar]             create a project
   rawi import <project> <file> [--format csv|tsv|json|yaml|text|srt|markdown]
@@ -17,7 +24,7 @@ const HELP = `Rawi Studio CLI
   rawi check <project> [--keys a,b] [--all] [--stt elevenlabs|openai] [--model m] [--force]
                                              QA: audio checks (free); --stt also hears takes back (paid)
   rawi review <project> [--flagged|--unchecked]   lines waiting for a decision, doubtful first
-  rawi tashkeel <project> [--engine claude|gemini] [--model id] [--keys a,b] [--missing] [--apply]
+  rawi tashkeel <project> [--engine claude|gemini|rawi-local|mishkal|tashkeel-endpoint] [--model id] [--keys a,b] [--missing] [--apply]
                 [--context "a story for children"]   diacritize Arabic lines (candidates; --apply uses them)
   rawi tashkeel-show <project> <key>         word by word: chosen form, locks, Quran spans, candidates
   rawi tashkeel-model [status|download]      local engine (rawi-local): free, offline, ~5 MB model
@@ -41,6 +48,10 @@ const HELP = `Rawi Studio CLI
   rawi key test <provider> [key-id]
   rawi key remove <key-id>
   rawi local [voxarium] [status|start|download]   local engine: check, start, or fetch its installer
+  rawi sidecar status | install <engine> | start | stop | remove | log
+                                             local models in Rawi's own Python (chatterbox: Arabic +
+                                             cloning, MIT; silma: Arabic + English, own tashkeel,
+                                             cloning, Apache-2.0; kokoro: fast, Apache-2.0); free and offline
   rawi crowd link <project> --server <url> [--slug s] [--title "…"] [--description "…"]
                   [--source <project>] [--source-lang ar] [--approvals 3] [--closed|--open]
                                              where volunteers check this project (crowd page)
@@ -49,6 +60,22 @@ const HELP = `Rawi Studio CLI
   rawi crowd status <project>                last results, without calling the page
   rawi crowd apply <project> <key>           use the crowd's text fix for a line
   rawi crowd unlink <project>
+  rawi translate <project> --to <lang> [--target name] [--engine claude|gemini] [--model m]
+                 [--missing] [--context "…"] [--keys a,b]   paired project with the same keys
+  rawi transcribe <project> <audio-or-video> [--engine elevenlabs|openai] [--language ar] [--pause 700]
+                                             timed lines from a recording (first step of dubbing)
+  rawi assemble <project> [--mode sequence|timeline] [--format mp3|m4a|wav|ogg] [--out file]
+                [--bed original.mp4] [--video original.mp4] [--gap 350]   one file: audiobook or dub track
+  rawi import-book <project> <file.epub|file.md|file.txt>   long text → paragraph lines with chapters
+  rawi speak <text> [--voice "library name"] [--out file]  say something with a saved voice
+  rawi design <provider> "<description>" [--text "…"]       candidate voices from a description
+  rawi design-save <provider> <previewId> <name> ["description"]
+  rawi clone <provider> <name> <file…> --consent [--by "who confirmed"] [--denoise] [--transcript "…"]
+                                             only with the speaker's consent
+  rawi takes <project> <key>                 takes of a line with their words (index:word)
+  rawi splice <project> <key> <from> <to> [--base take] [--donor take] [--donor-range 2-3] [--approve]
+                                             fix words of a take with the same words from another take
+  rawi webhook list | add <url> [--events a,b] | remove <id> | test <id> | log <id>
   rawi usage
 `;
 
@@ -80,6 +107,7 @@ async function readStdin(): Promise<string> {
 
 async function main(argv: string[]) {
   const [cmd, ...args] = argv;
+  const rest = args;
   const pos = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1]?.startsWith('--')));
   switch (cmd) {
     case 'mcp': {
@@ -174,7 +202,8 @@ async function main(argv: string[]) {
     }
     case 'tashkeel': {
       const project = pos[0];
-      if (!project) throw new Error('rawi tashkeel <project> [--engine claude|gemini]');
+      if (!project)
+        throw new Error('rawi tashkeel <project> [--engine claude|gemini|rawi-local|mishkal|tashkeel-endpoint]');
       const r = await core.runTashkeel(project, {
         engine: flag(args, 'engine') ?? 'claude',
         model: flag(args, 'model'),
@@ -410,6 +439,53 @@ async function main(argv: string[]) {
       const s = await l.status();
       return print({ ...s, downloadPage: s.state === 'missing' ? l.downloadPage : undefined });
     }
+    case 'sidecar': {
+      const [sub = 'status', engine] = pos;
+      switch (sub) {
+        case 'install': {
+          if (!engine)
+            throw new Error(
+              `rawi sidecar install <engine>   (${core.SIDECAR_ENGINES.map((e) => `${e.id}: ${e.license}`).join('; ')})`,
+            );
+          await core.installSidecarEngine(engine, { onLine: (l) => process.stderr.write(`${l}\n`) });
+          return print(
+            `Installed. Use it with --provider sidecar --model ${engine}; the model downloads on first use.`,
+          );
+        }
+        case 'start': {
+          // Left running after the command ends; `rawi sidecar stop` ends it.
+          const t = await core.startSidecar({ detached: true });
+          return print(`Local models are running at ${t.url}.`);
+        }
+        case 'stop':
+          return print((await core.stopSidecar()) ? 'Stopped.' : 'It was not running.');
+        case 'remove':
+          await core.removeSidecar();
+          return print('Removed the Python environment and the downloaded models (cloned voices are kept).');
+        case 'log':
+          return print(core.sidecarLog(60) || '(empty)');
+        default: {
+          const st = await core.sidecarStatus({ disk: true, includeTest: true });
+          return print({
+            state: st.state,
+            python: st.python,
+            environment: st.environment,
+            device: st.device,
+            url: st.url,
+            diskMB: st.diskBytes === undefined ? undefined : Math.round(st.diskBytes / 1e6),
+            dir: st.dir,
+            engines: st.engines.map((e) => ({
+              id: e.id,
+              installed: e.installed,
+              loaded: e.loaded,
+              arabic: e.arabic,
+              clone: e.clone,
+              license: e.license,
+            })),
+          });
+        }
+      }
+    }
     case 'crowd': {
       const [sub, project = '', key] = pos;
       if (!project) throw new Error('rawi crowd link|publish|pull|status|apply|unlink <project>');
@@ -463,6 +539,197 @@ async function main(argv: string[]) {
           throw new Error('rawi crowd link|publish|pull|status|apply|unlink <project>');
       }
     }
+    case 'serve': {
+      const { startServer } = await import('./server.ts');
+      const port = flag(rest, 'port') ? Number(flag(rest, 'port')) : undefined;
+      const s = await startServer({ port, log: has(rest, 'quiet') ? undefined : (l) => console.error(l) });
+      console.error(
+        `Rawi Studio API on ${s.url}\n  REST      ${s.url}/v1  (OpenAPI: ${s.url}/openapi.json)\n  OpenAI    ${s.url}/v1/audio/speech\n  MCP       ${s.url}/mcp\n  Token     rawi api token\nCtrl+C to stop.`,
+      );
+      await new Promise<void>((resolve) => {
+        process.once('SIGINT', resolve);
+        process.once('SIGTERM', resolve);
+      });
+      await s.close();
+      return;
+    }
+    case 'api': {
+      if (rest[0] !== 'token') throw new Error('rawi api token [--rotate]');
+      return print(has(rest, 'rotate') ? core.rotateApiToken() : core.apiToken());
+    }
+    case 'connect':
+      return connect(rest);
+    case 'translate': {
+      const [project] = rest;
+      const to = flag(rest, 'to');
+      if (!project || !to) throw new Error('rawi translate <project> --to <lang>');
+      const r = await core.translateProject(project, {
+        language: to,
+        target: flag(rest, 'target'),
+        engine: flag(rest, 'engine'),
+        model: flag(rest, 'model'),
+        keys: list(flag(rest, 'keys')),
+        onlyMissing: has(rest, 'missing'),
+        context: flag(rest, 'context'),
+        source: 'cli',
+        onProgress: (d, t) => process.stderr.write(`\r${d}/${t}`),
+      });
+      process.stderr.write('\n');
+      return print({
+        project: r.project.name,
+        translated: r.translated,
+        copied: r.copied,
+        unchanged: r.unchanged,
+        failed: r.failed,
+      });
+    }
+    case 'transcribe': {
+      const [project, file] = rest;
+      if (!project || !file) throw new Error('rawi transcribe <project> <file>');
+      return print(
+        await core.transcribeToLines(project, path.resolve(file), {
+          engine: flag(rest, 'engine'),
+          model: flag(rest, 'model'),
+          language: flag(rest, 'language'),
+          pauseMs: flag(rest, 'pause') ? Number(flag(rest, 'pause')) : undefined,
+          source: 'cli',
+        }),
+      );
+    }
+    case 'assemble': {
+      const [project] = rest;
+      if (!project) throw new Error('rawi assemble <project>');
+      const r = await core.assembleProject(project, {
+        ...(flag(rest, 'mode') ? { mode: flag(rest, 'mode') as 'sequence' | 'timeline' } : {}),
+        ...(flag(rest, 'format') ? { format: flag(rest, 'format') as core.AudioFormat } : {}),
+        ...(flag(rest, 'out') ? { out: path.resolve(flag(rest, 'out') as string) } : {}),
+        ...(flag(rest, 'bed') ? { bedFile: path.resolve(flag(rest, 'bed') as string) } : {}),
+        ...(flag(rest, 'gap') ? { gapMs: Number(flag(rest, 'gap')) } : {}),
+        keys: list(flag(rest, 'keys')),
+        source: 'cli',
+      });
+      const video = flag(rest, 'video');
+      const muxed = video
+        ? await core.muxVideo(path.resolve(video), r.file, r.file.replace(/\.[^.]+$/, '.dubbed.mp4'))
+        : null;
+      return print({ ...r, ...(muxed ? { video: muxed } : {}) });
+    }
+    case 'import-book': {
+      const [project, file] = rest;
+      if (!project || !file) throw new Error('rawi import-book <project> <file>');
+      if (/\.epub$/i.test(file)) {
+        const b = core.epubLines(fs.readFileSync(file));
+        return print({ title: b.title, ...core.upsertLines(project, b.lines) });
+      }
+      const fmt = /\.(md|markdown)$/i.test(file) ? 'markdown' : 'book';
+      return print(core.importScript(project, fs.readFileSync(file, 'utf8'), { format: fmt }));
+    }
+    case 'speak': {
+      const text = rest.filter((a, i) => !a.startsWith('--') && !rest[i - 1]?.startsWith('--')).join(' ');
+      const name = flag(rest, 'voice');
+      const preset = name ? core.listPresets().find((p) => p.name.toLowerCase() === name.toLowerCase()) : undefined;
+      if (name && !preset) throw new Error(`No saved voice "${name}" (rawi library).`);
+      const v = preset?.voicing ?? core.listProjects()[0]?.settings.voicing ?? core.defaultProjectSettings().voicing;
+      const r = await core.speak(v, text, { source: 'cli' });
+      const out = flag(rest, 'out');
+      if (out) fs.copyFileSync(r.file, out);
+      return print(out ?? r.file);
+    }
+    case 'design': {
+      const [prov, description] = rest;
+      if (!prov || !description) throw new Error('rawi design <provider> "<description>"');
+      return print(await core.designVoice(prov, { description, text: flag(rest, 'text') }, 'cli'));
+    }
+    case 'design-save': {
+      const [prov, previewId, name, description] = rest;
+      if (!prov || !previewId || !name) throw new Error('rawi design-save <provider> <previewId> <name>');
+      return print(await core.saveDesignedVoice(prov, { previewId, name, description: description ?? '' }));
+    }
+    case 'clone': {
+      const [prov, name, ...files] = rest.filter(
+        (a, i) => !a.startsWith('--') && rest[i - 1] !== '--by' && rest[i - 1] !== '--transcript',
+      );
+      if (!prov || !name || !files.length) throw new Error('rawi clone <provider> <name> <file…> --consent');
+      return print(
+        await core.cloneVoice(
+          prov,
+          {
+            name,
+            files: files.map((f) => path.resolve(f)),
+            consent: has(rest, 'consent'),
+            consentBy: flag(rest, 'by'),
+            removeNoise: has(rest, 'denoise'),
+            transcript: flag(rest, 'transcript'),
+          },
+          'cli',
+        ),
+      );
+    }
+    case 'takes': {
+      const [project, key] = rest;
+      if (!project || !key) throw new Error('rawi takes <project> <key>');
+      const line = core.getLines(core.getProject(project).id, { keys: [key] })[0];
+      if (!line) throw new Error(`No line "${key}"`);
+      return print(
+        core.listTakes(line.id).map((t) => ({
+          id: t.id,
+          approved: t.id === line.approvedTakeId,
+          provider: t.provider,
+          voice: t.voice,
+          durationMs: t.durationMs,
+          words: t.timings?.map((w, i) => `${i}:${w.word}`).join(' ') ?? null,
+          spliced: Boolean(t.settings.splice),
+        })),
+      );
+    }
+    case 'splice': {
+      const [project, key, from, to] = rest;
+      if (!project || !key || from === undefined || to === undefined)
+        throw new Error('rawi splice <project> <key> <from> <to> [--base take] [--donor take]');
+      const line = core.getLines(core.getProject(project).id, { keys: [key] })[0];
+      if (!line) throw new Error(`No line "${key}"`);
+      const takes = core.listTakes(line.id);
+      const baseId = flag(rest, 'base') ?? line.approvedTakeId ?? takes[0]?.id;
+      const donorId = flag(rest, 'donor') ?? takes.find((t) => t.id !== baseId && t.timings?.length)?.id;
+      if (!baseId || !donorId) throw new Error('The line needs two takes with word timings (rawi check --stt …).');
+      const range = flag(rest, 'donor-range')?.split('-').map(Number);
+      return print(
+        await core.spliceTakes({
+          baseTakeId: baseId,
+          from: Number(from),
+          to: Number(to),
+          donorTakeId: donorId,
+          donorFrom: range?.[0],
+          donorTo: range?.[1] ?? range?.[0],
+          approve: has(rest, 'approve'),
+          source: 'cli',
+        }),
+      );
+    }
+    case 'webhook': {
+      const [sub, arg] = rest;
+      switch (sub) {
+        case 'add': {
+          if (!arg) throw new Error('rawi webhook add <url> [--events a,b]');
+          const r = core.addWebhook({ url: arg, events: list(flag(rest, 'events')) });
+          return print(
+            `Added ${r.webhook.id} for ${r.webhook.events.join(', ')}.\nSigning secret (shown once): ${r.secret}`,
+          );
+        }
+        case 'remove':
+          if (!arg) throw new Error('rawi webhook remove <id>');
+          core.removeWebhook(arg);
+          return print('Removed.');
+        case 'test':
+          if (!arg) throw new Error('rawi webhook test <id>');
+          return print(await core.testWebhook(arg));
+        case 'log':
+          if (!arg) throw new Error('rawi webhook log <id>');
+          return print(core.webhookDeliveries(arg));
+        default:
+          return print({ events: core.WEBHOOK_EVENTS, webhooks: core.listWebhooks() });
+      }
+    }
     case 'usage':
       return print({ today: core.usageToday(), last30Days: core.usageSummary(30) });
     default:
@@ -470,7 +737,66 @@ async function main(argv: string[]) {
   }
 }
 
-main(process.argv.slice(2)).catch((e: unknown) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+/* ---------------------------------------------------------------- connect */
+
+/**
+ * The node binary to write into client configs: a PATH entry (e.g. /opt/homebrew/bin/node) that points to
+ * this same binary, so a Homebrew or nvm upgrade does not break the config; else this binary's path.
+ */
+function stableNode(): string {
+  const real = fs.realpathSync(process.execPath);
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    for (const name of process.platform === 'win32' ? ['node.exe'] : ['node']) {
+      const p = path.join(dir, name);
+      try {
+        if (fs.realpathSync(p) === real) return p;
+      } catch {
+        /* not here */
+      }
+    }
+  }
+  return process.execPath;
+}
+
+async function connect(args: string[]) {
+  const mc = await import('@rawi/core');
+  const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'cli.ts');
+  const http = has(args, 'http');
+  const port = core.getAppSettings()['api.port'];
+  const server = {
+    name: 'rawi-studio',
+    stdio: { command: stableNode(), args: [cli, 'mcp'] },
+    http: { url: `http://127.0.0.1:${port}/mcp`, token: http ? core.apiToken() : undefined },
+  };
+  const [client] = args.filter((a) => !a.startsWith('--'));
+  if (!client) {
+    const found = new Set(mc.detectMcpClients());
+    return print(
+      [
+        'MCP clients (★ = found on this computer, ✓ = Rawi already added):',
+        ...mc.MCP_CLIENTS.map(
+          (c) =>
+            `  ${found.has(c.id) ? '★' : ' '} ${mc.mcpInstalled(c.id, server.name) ? '✓' : ' '} ${c.id.padEnd(16)} ${c.label}${c.transports.includes('http') ? '' : '  (stdio only)'}`,
+        ),
+        '',
+        'rawi connect <client>            print the config to paste',
+        'rawi connect <client> --install  write it into the client (a .bak copy is kept)',
+        'add --http to use the local API server (rawi serve / the app) instead of a process',
+      ].join('\n'),
+    );
+  }
+  const transport = http ? 'http' : 'stdio';
+  if (has(args, 'uninstall')) return print(mc.uninstallMcp(client, server.name) ? 'Removed.' : 'Not there.');
+  if (has(args, 'install'))
+    return print(`Wrote ${mc.installMcp(client, server, transport)}. Restart the client to load Rawi Studio.`);
+  const snip = mc.mcpSnippet(client, server, transport);
+  return print(`${snip.path ? `# ${snip.path}\n` : ''}${snip.text}`);
+}
+
+main(process.argv.slice(2))
+  .then(() => core.flushWebhooks())
+  .catch(async (e: unknown) => {
+    console.error(e instanceof Error ? e.message : e);
+    await core.flushWebhooks();
+    process.exit(1);
+  });

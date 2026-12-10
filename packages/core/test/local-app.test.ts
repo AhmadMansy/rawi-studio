@@ -11,6 +11,7 @@ const saved = {
   APPDATA: process.env.APPDATA,
   LOCALAPPDATA: process.env.LOCALAPPDATA,
   ProgramFiles: process.env.ProgramFiles,
+  RAWI_APPS_ROOT: process.env.RAWI_APPS_ROOT,
 };
 
 beforeEach(() => {
@@ -19,10 +20,15 @@ beforeEach(() => {
   process.env.APPDATA = path.join(tmp, 'roaming');
   process.env.LOCALAPPDATA = path.join(tmp, 'local');
   process.env.ProgramFiles = path.join(tmp, 'pf');
+  // macOS: not the real /Applications (Voxarium may be installed on the machine running the tests).
+  process.env.RAWI_APPS_ROOT = path.join(tmp, 'apps');
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  Object.assign(process.env, saved);
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

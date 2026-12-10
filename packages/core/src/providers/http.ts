@@ -27,6 +27,7 @@ export function errorMessage(text: string): string {
       (typeof e === 'string' ? e : (e?.message as string | undefined)) ??
       (typeof d === 'string' ? d : (d?.message as string | undefined)) ??
       (j.message as string | undefined) ??
+      (j.err_msg as string | undefined) ??
       (j.title as string | undefined);
     if (pick) return pick;
   } catch {
@@ -100,3 +101,33 @@ export function splitKey(label: string, key: string, parts: number, example: str
 
 export const xmlEscape = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+/** What a buffer of audio is, from its first bytes (for servers whose format is not fixed). */
+export function sniffAudio(buf: Buffer, contentType = ''): { mime: string; ext: string } {
+  const head = buf.subarray(0, 12).toString('latin1');
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WAVE') return { mime: 'audio/wav', ext: 'wav' };
+  if (head.startsWith('ID3') || (buf[0] === 0xff && ((buf[1] ?? 0) & 0xe0) === 0xe0)) {
+    // 0xFFF1/0xFFF9 is AAC in ADTS, the rest of the 0xFFEx range is MPEG audio.
+    if (((buf[1] ?? 0) & 0xf6) === 0xf0) return { mime: 'audio/aac', ext: 'aac' };
+    return { mime: 'audio/mpeg', ext: 'mp3' };
+  }
+  if (head.startsWith('fLaC')) return { mime: 'audio/flac', ext: 'flac' };
+  if (head.startsWith('OggS')) return { mime: 'audio/ogg', ext: 'ogg' };
+  const ct = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  const byType: Record<string, string> = {
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/wave': 'wav',
+    'audio/flac': 'flac',
+    'audio/ogg': 'ogg',
+    'audio/opus': 'ogg',
+    'audio/aac': 'aac',
+  };
+  const ext = byType[ct];
+  return ext ? { mime: ct, ext } : { mime: 'audio/mpeg', ext: 'mp3' };
+}
+
+/** An audio clip as a multipart file part. */
+export const audioBlob = (data: Buffer, mime: string) => new Blob([new Uint8Array(data)], { type: mime });

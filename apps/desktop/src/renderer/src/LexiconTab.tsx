@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, type Project } from './api.ts';
+import { Icon } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
 import { cleanError, Field, useLoad, useToast } from './ui.tsx';
 
@@ -84,7 +85,9 @@ export function LexiconTab({ project }: { project: Project }) {
                 <td dir="auto" className="arabic-big">
                   {e.word}
                 </td>
-                <td>→</td>
+                <td className="muted">
+                  <Icon name="arrow" size={14} />
+                </td>
                 <td dir="auto" className="arabic-big">
                   {e.replacement || <span className="muted small">{t('keepsWord')}</span>}
                 </td>
@@ -96,11 +99,12 @@ export function LexiconTab({ project }: { project: Project }) {
                 <td>
                   <button
                     type="button"
-                    className="icon-btn danger"
+                    className="icon-btn ghost danger"
                     aria-label={t('delete')}
+                    title={t('delete')}
                     onClick={() => api.deleteLexiconEntry(e.id).then(reload)}
                   >
-                    🗑
+                    <Icon name="trash" size={15} />
                   </button>
                 </td>
               </tr>

@@ -142,6 +142,33 @@ const MIGRATIONS: string[] = [
     results TEXT
   );
   `,
+  /*
+   * v7: line kinds (speech, sound effect, music), cue times for dubbing and timelines, sections
+   * (chapters, scenes); webhooks and their delivery log (the signing secret is in the keychain).
+   */
+  `
+  ALTER TABLE lines ADD COLUMN kind TEXT NOT NULL DEFAULT 'speech';
+  ALTER TABLE lines ADD COLUMN start_ms INTEGER;
+  ALTER TABLE lines ADD COLUMN end_ms INTEGER;
+  ALTER TABLE lines ADD COLUMN section TEXT;
+  CREATE TABLE webhooks (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    events TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    webhook_id TEXT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+    event TEXT NOT NULL,
+    status INTEGER,
+    error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX webhook_deliveries_hook ON webhook_deliveries(webhook_id, at);
+  `,
 ];
 
 let db: DatabaseSync | null = null;
