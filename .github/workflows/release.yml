@@ -67,7 +67,12 @@ jobs:
       - name: Build and package
         shell: bash
         working-directory: apps/desktop
-        run: pnpm exec electron-vite build && pnpm exec electron-builder --publish never --config.extraMetadata.version=${{ steps.version.outputs.version }}
+        # A defined but empty CSC_LINK makes electron-builder read the project folder as the certificate:
+        # drop the signing variables whose secrets are not set.
+        run: |
+          for v in CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do if [[ -z "${!v}" ]]; then unset "$v"; fi; done
+          pnpm exec electron-vite build
+          pnpm exec electron-builder --publish never --config.extraMetadata.version=${{ steps.version.outputs.version }}
         env:
           # Where installed apps look for updates (electron-builder.ts writes it into app-update.yml).
           RAWI_RELEASE_REPO: ${{ github.repository }}
