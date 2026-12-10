@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { api, type Project, type Voicing } from './api.ts';
+import { Icon } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
 import { PresetEditor } from './LibraryView.tsx';
 import { LocalAppPanel } from './LocalApp.tsx';
@@ -76,8 +77,14 @@ export function VoicePicker({
             onChange={(e) => setS(k, Number(e.target.value))}
           />
           {v !== undefined && (
-            <button type="button" className="link" onClick={() => setS(k, undefined)}>
-              ✕
+            <button
+              type="button"
+              className="icon-btn ghost sm"
+              aria-label={t('reset')}
+              title={t('reset')}
+              onClick={() => setS(k, undefined)}
+            >
+              <Icon name="x" size={14} />
             </button>
           )}
         </div>
@@ -105,7 +112,7 @@ export function VoicePicker({
             ))}
           </select>
           <button type="button" disabled={!eff.voice} onClick={() => setSaving(true)}>
-            ☆ {t('saveToLibrary')}
+            <Icon name="star" size={14} /> {t('saveToLibrary')}
           </button>
         </div>
       )}
@@ -242,7 +249,7 @@ export function VoicePicker({
       <div className="row try-row">
         {current?.previewUrl && (
           <button type="button" onClick={() => play(current.previewUrl as string)}>
-            ▶ {current.name}
+            <Icon name="play" size={13} /> {current.name}
           </button>
         )}
         <input

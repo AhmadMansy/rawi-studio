@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { RunningServer } from '@rawi/cli/server';
 import * as core from '@rawi/core';
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron';
+import * as updater from './updater.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -36,6 +38,7 @@ const providerSummaries = () =>
     keyUrl: p.keyUrl,
     emotions: p.emotions ?? [],
     local: p.local ? { name: p.local.name, downloadPage: p.local.downloadPage } : null,
+    about: p.about ?? null,
   }));
 type ProviderSummary = ReturnType<typeof providerSummaries>[number];
 
@@ -45,6 +48,9 @@ const api = {
     version: app.getVersion(),
     dataDir: core.dataDir(),
     cliPath: path.resolve(here, '../../../../packages/cli/src/cli.ts'),
+    mcpEntry: path.join(here, 'mcp-server.js'),
+    execPath: process.execPath,
+    packaged: app.isPackaged,
   }),
   providers: providerSummaries,
   /* Keys for other features (Anthropic for Claude tashkeel), shown with the providers' keys. */
@@ -57,10 +63,11 @@ const api = {
       defaultVoice: '',
       hasKey: core.hasKey(s.id),
       needsKey: true,
-      keyFormat: undefined,
+      keyFormat: s.keyFormat,
       keyUrl: s.keyUrl,
       emotions: [],
       local: null,
+      about: null,
     })),
 
   /* Tashkeel: engines, word-by-word choices, Quran spans. */
@@ -70,7 +77,7 @@ const api = {
     core.checkTakes(id, {
       ...o,
       source: 'ui',
-      onProgress: (done, total, last) => win?.webContents.send('rawi:progress', { jobId, done, total, last }),
+      onProgress: (done, total, last) => toWindow('rawi:progress', { jobId, done, total, last }),
     }),
   reviewQueue: (id: string, filter?: 'all' | 'flagged' | 'unchecked') => core.reviewQueue(id, filter),
 
@@ -80,7 +87,7 @@ const api = {
   removeCrowdLink: (id: string) => core.removeCrowdLink(id),
   publishCrowd: (jobId: string, id: string) =>
     core.publishCrowd(id, {
-      onProgress: (done, total) => win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: '' } }),
+      onProgress: (done, total) => toWindow('rawi:progress', { jobId, done, total, last: { key: '' } }),
     }),
   pullCrowd: (id: string, approve: boolean) => core.pullCrowd(id, { approveVerified: approve }),
   applyCrowdText: (id: string, key: string) => core.applyCrowdText(id, key),
@@ -90,16 +97,14 @@ const api = {
     core.runTashkeel(id, {
       ...o,
       source: 'ui',
-      onProgress: (done, total) => win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: '' } }),
+      onProgress: (done, total) => toWindow('rawi:progress', { jobId, done, total, last: { key: '' } }),
     }),
   editTashkeelWords: (lineId: string, edits: core.WordEdit[]) => core.editTashkeelWords(lineId, edits),
   applyCandidate: (lineId: string, engine: string) => core.applyCandidate(lineId, engine),
   clearTashkeel: (lineId: string) => core.clearTashkeel(lineId),
   localModelStatus: () => core.localModelStatus(),
   downloadLocalModel: (jobId: string) =>
-    core.downloadLocalModel((done, total) =>
-      win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: '' } }),
-    ),
+    core.downloadLocalModel((done, total) => toWindow('rawi:progress', { jobId, done, total, last: { key: '' } })),
   quranAvailable: () => core.quranAvailable(),
   downloadQuran: () => core.downloadQuran(),
   suggestQuranSpans: (id: string, keys?: string[]) => core.suggestQuranSpans(id, keys),
@@ -118,7 +123,7 @@ const api = {
     const file = await core.downloadInstaller(inst, app.getPath('downloads'), (done, total) => {
       if (Date.now() - lastSent < 200 && done < total) return;
       lastSent = Date.now();
-      win?.webContents.send('rawi:progress', { jobId, done, total, last: { key: inst.name } });
+      toWindow('rawi:progress', { jobId, done, total, last: { key: inst.name } });
     });
     downloaded.add(file);
     return { file, version: inst.version, verified: Boolean(inst.sha256) };
@@ -127,6 +132,31 @@ const api = {
     if (!downloaded.has(file)) throw new Error('Only installers downloaded by Rawi Studio can be opened here.');
     return shell.openPath(file);
   },
+
+  /* Local models (Python sidecar, core/sidecar.ts): install engines, start, stop. */
+  sidecarStatus: (disk?: boolean) => core.sidecarStatus({ disk }),
+  /** Install lines arrive as 'rawi:progress' with jobId `sidecar:<engine>` (last.key = the line). */
+  sidecarInstall: async (engine: string) => {
+    const jobId = `sidecar:${engine}`;
+    let n = 0;
+    await core.installSidecarEngine(engine, {
+      onLine: (line) => toWindow('rawi:progress', { jobId, done: ++n, total: 0, last: { key: line } }),
+    });
+    return core.sidecarStatus({ disk: true });
+  },
+  sidecarStart: async () => {
+    await core.startSidecar();
+    return core.sidecarStatus();
+  },
+  sidecarStop: async () => {
+    await core.stopSidecar();
+    return core.sidecarStatus();
+  },
+  sidecarRemove: async () => {
+    await core.removeSidecar();
+    return core.sidecarStatus({ disk: true });
+  },
+  sidecarLog: () => core.sidecarLog(40),
   keyStatus: (provider: string) => core.keyStatus(provider),
   addKey: (provider: string, value: string, label?: string) => {
     core.addKey(provider, value, label);
@@ -187,6 +217,7 @@ const api = {
   importAudioFolder: (id: string, dir: string) => core.importAudioFolder(id, dir),
 
   listTakes: (lineId: string) => core.listTakes(lineId),
+  spliceTakes: (req: core.SpliceRequest) => core.spliceTakes({ ...req, source: 'ui' }),
   takesForProject: (id: string) => core.takesForProject(id),
   approveTake: (takeId: string) => core.approveTake(takeId),
   unapproveLine: (lineId: string) => core.unapproveLine(lineId),
@@ -223,7 +254,7 @@ const api = {
         ...o,
         source: 'ui',
         signal: ac.signal,
-        onProgress: (done, total, last) => win?.webContents.send('rawi:progress', { jobId, done, total, last }),
+        onProgress: (done, total, last) => toWindow('rawi:progress', { jobId, done, total, last }),
       });
       return r.results;
     } finally {
@@ -248,6 +279,152 @@ const api = {
     const file = r.filePaths[0];
     return r.canceled || !file ? null : { name: path.basename(file), content: fs.readFileSync(file, 'utf8') };
   },
+  pickFile: async (kind: 'audio' | 'media' | 'book' | 'any', multi = false) => {
+    const filters: Record<string, { name: string; extensions: string[] }[]> = {
+      audio: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'ogg', 'opus', 'flac', 'webm'] }],
+      media: [
+        {
+          name: 'Audio or video',
+          extensions: ['mp4', 'mov', 'mkv', 'webm', 'm4v', 'avi', 'wav', 'mp3', 'm4a', 'ogg', 'flac'],
+        },
+      ],
+      book: [{ name: 'Books', extensions: ['epub', 'md', 'markdown', 'txt'] }],
+      any: [],
+    };
+    const r = await dialog.showOpenDialog(win as BrowserWindow, {
+      properties: multi ? ['openFile', 'multiSelections'] : ['openFile'],
+      filters: filters[kind],
+    });
+    return r.canceled ? [] : r.filePaths;
+  },
+  pickSaveFile: async (name: string, ext: string) => {
+    const r = await dialog.showSaveDialog(win as BrowserWindow, {
+      defaultPath: name,
+      filters: [{ name: ext, extensions: [ext] }],
+    });
+    return r.canceled ? null : (r.filePath ?? null);
+  },
+
+  /* Line kinds, cues and recordings. */
+  addRecordedTake: (lineId: string, data: Uint8Array, ext: string, approve: boolean) =>
+    core.addAudioTake(lineId, Buffer.from(data), { ext, approve, source: 'ui', provider: 'recorded' }),
+  addFileTake: (lineId: string, file: string, approve: boolean) =>
+    core.addAudioTake(lineId, fs.readFileSync(file), {
+      ext: path.extname(file).slice(1),
+      approve,
+      source: 'ui',
+      provider: 'imported',
+    }),
+
+  /* Voice lab: design, clone, sound effects and music generators. */
+  voiceLabProviders: () => core.voiceLabProviders(),
+  designVoice: async (provider: string, req: { description: string; text?: string; language?: string }) => {
+    const previews = await core.designVoice(provider, req);
+    return previews.map((p) => {
+      const name = path.basename(p.file);
+      previews_.set(name, p.file);
+      return { ...p, url: `rawi-audio://preview/${encodeURIComponent(name)}` };
+    });
+  },
+  previewSound: async (kind: 'sfx' | 'music', v: core.Voicing, prompt: string) => {
+    const r = await core.previewSound(kind, v, prompt);
+    const name = path.basename(r.file);
+    previews.set(name, r.file);
+    return `rawi-audio://preview/${encodeURIComponent(name)}`;
+  },
+  saveDesignedVoice: (provider: string, input: { previewId: string; name: string; description: string }) =>
+    core.saveDesignedVoice(provider, input),
+  cloneVoice: (
+    provider: string,
+    input: Omit<core.CloneInput, 'files'> & { files: (string | { data: Uint8Array; name: string; mime: string })[] },
+  ) =>
+    core.cloneVoice(provider, {
+      ...input,
+      files: input.files.map((f) =>
+        typeof f === 'string' ? f : { data: Buffer.from(f.data), name: f.name, mime: f.mime },
+      ),
+    }),
+
+  /* Translate, dub, assemble, books. */
+  translationEngines: () => core.listTranslationEngines(),
+  translateProject: (jobId: string, id: string, o: Omit<core.TranslateOptions, 'source' | 'onProgress'>) =>
+    core.translateProject(id, {
+      ...o,
+      source: 'ui',
+      onProgress: (done, total) => toWindow('rawi:progress', { jobId, done, total, last: { key: '' } }),
+    }),
+  transcribeToLines: (id: string, file: string, o: Omit<core.TranscribeOptions, 'source'>) =>
+    core.transcribeToLines(id, file, { ...o, source: 'ui' }),
+  assembleProject: (id: string, o: Partial<core.AssembleProfile> & { keys?: string[] }) => core.assembleProject(id, o),
+  muxVideo: (video: string, audio: string) => core.muxVideo(video, audio, audio.replace(/\.[^.]+$/, '.dubbed.mp4')),
+  importBook: (id: string, file: string) => {
+    if (/\.epub$/i.test(file)) {
+      const b = core.epubLines(fs.readFileSync(file));
+      return { title: b.title, parsed: b.lines.length, ...core.upsertLines(id, b.lines) };
+    }
+    const format = /\.(md|markdown)$/i.test(file) ? 'markdown' : 'book';
+    return { title: path.basename(file), ...core.importScript(id, fs.readFileSync(file, 'utf8'), { format }) };
+  },
+
+  /* Connect: local API server, MCP clients, webhooks. */
+  apiStatus: () => ({
+    enabled: core.getAppSettings()['api.enabled'],
+    running: Boolean(apiServer),
+    url: apiServer?.url ?? null,
+    port: core.getAppSettings()['api.port'],
+    error: apiError,
+  }),
+  setApiEnabled: async (on: boolean, port?: number) => {
+    core.setAppSettings({ 'api.enabled': on, ...(port ? { 'api.port': port } : {}) });
+    await restartApi();
+    return api.apiStatus();
+  },
+  /** The token is shown on the Connect page so the user can paste it into a tool. */
+  apiToken: () => core.apiToken(),
+  rotateApiToken: () => core.rotateApiToken(),
+  mcpClients: () => {
+    const found = new Set(core.detectMcpClients());
+    const spec = mcpSpec(false);
+    return core.MCP_CLIENTS.map((c) => ({
+      id: c.id,
+      label: c.label,
+      docsUrl: c.docsUrl,
+      transports: c.transports,
+      format: c.format,
+      detected: found.has(c.id),
+      installed: core.mcpInstalled(c.id, spec.name),
+    }));
+  },
+  mcpSnippet: (client: string, transport: 'stdio' | 'http') =>
+    core.mcpSnippet(client, mcpSpec(transport === 'http'), transport),
+  installMcp: async (client: string, transport: 'stdio' | 'http') => {
+    if (client === 'claude-code') return claudeCodeMcp('add', transport);
+    return core.installMcp(client, mcpSpec(transport === 'http'), transport);
+  },
+  uninstallMcp: async (client: string) => {
+    if (client === 'claude-code') return Boolean(await claudeCodeMcp('remove'));
+    return core.uninstallMcp(client, 'rawi-studio');
+  },
+  webhookEvents: () => core.WEBHOOK_EVENTS,
+  listWebhooks: () => core.listWebhooks(),
+  addWebhook: (input: { url: string; events?: string[] }) => core.addWebhook(input),
+  updateWebhook: (id: string, patch: { url?: string; events?: string[]; enabled?: boolean }) =>
+    core.updateWebhook(id, patch),
+  removeWebhook: (id: string) => core.removeWebhook(id),
+  testWebhook: (id: string) => core.testWebhook(id),
+  webhookDeliveries: (id: string) => core.webhookDeliveries(id),
+  setTheme: (theme: 'system' | 'light' | 'dark') => {
+    nativeTheme.themeSource = theme;
+    core.setAppSettings({ theme });
+  },
+
+  /* App updates (updater.ts): status changes also arrive as 'rawi:update' events. */
+  updateStatus: () => updater.status(),
+  checkForUpdates: () => updater.check(),
+  downloadUpdate: () => updater.download(),
+  installUpdate: () => updater.install(),
+  setUpdateSettings: (patch: Partial<Pick<core.UpdateSettings, 'auto' | 'channel'>>) => updater.setSettings(patch),
+
   reveal: (p: string) => shell.showItemInFolder(p),
   openFolder: (p: string) => shell.openPath(p),
   openUrl: (url: string) => {
@@ -256,6 +433,122 @@ const api = {
 };
 
 export type Api = typeof api;
+
+/* ------------------------------------------------------------ Claude Code (CLI) */
+
+/** The `claude` CLI: apps started from the Dock do not get the shell's PATH, so look in the usual places too. */
+function claudeCli(): string | null {
+  const home = app.getPath('home');
+  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const dirs = [
+    ...(process.env.PATH ?? '').split(path.delimiter),
+    path.join(home, '.local', 'bin'),
+    path.join(home, '.claude', 'local'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    path.join(home, 'AppData', 'Roaming', 'npm'),
+  ];
+  for (const d of dirs) for (const n of names) if (d && fs.existsSync(path.join(d, n))) return path.join(d, n);
+  return null;
+}
+
+/** Claude Code is configured by its own command (`claude mcp add/remove`), not by a file we edit. */
+async function claudeCodeMcp(action: 'add' | 'remove', transport: 'stdio' | 'http' = 'stdio'): Promise<string> {
+  const cli = claudeCli();
+  if (!cli)
+    throw new Error(
+      'The claude command was not found. Install Claude Code, or copy the command and run it in a terminal.',
+    );
+  const { execFile } = await import('node:child_process');
+  const run = (args: string[]) =>
+    new Promise<void>((resolve, reject) =>
+      execFile(cli, args, { windowsHide: true, timeout: 30_000 }, (e, _out, err) =>
+        e
+          ? reject(
+              new Error(
+                String(err || e.message)
+                  .trim()
+                  .slice(0, 400),
+              ),
+            )
+          : resolve(),
+      ),
+    );
+  // Replace any earlier entry, so switching transport works.
+  await run(['mcp', 'remove', '--scope', 'user', 'rawi-studio']).catch(() => {});
+  if (action === 'remove') return 'removed';
+  const spec = mcpSpec(transport === 'http');
+  const args =
+    transport === 'http'
+      ? [
+          'mcp',
+          'add',
+          '--transport',
+          'http',
+          '--scope',
+          'user',
+          'rawi-studio',
+          spec.http.url,
+          '--header',
+          `Authorization: Bearer ${core.apiToken()}`,
+        ]
+      : [
+          'mcp',
+          'add',
+          '--env',
+          'ELECTRON_RUN_AS_NODE=1',
+          '--transport',
+          'stdio',
+          '--scope',
+          'user',
+          'rawi-studio',
+          '--',
+          spec.stdio.command,
+          ...spec.stdio.args,
+        ];
+  await run(args);
+  return path.join(app.getPath('home'), '.claude.json');
+}
+
+/* ------------------------------------------------------------ local API server */
+
+let apiServer: RunningServer | null = null;
+let apiError: string | null = null;
+const previews_ = previews;
+
+async function restartApi() {
+  if (apiServer) {
+    await apiServer.close();
+    apiServer = null;
+  }
+  apiError = null;
+  if (!core.getAppSettings()['api.enabled']) return;
+  try {
+    const { startServer } = await import('@rawi/cli/server');
+    apiServer = await startServer({});
+  } catch (e) {
+    apiError = e instanceof Error ? e.message : String(e);
+  }
+}
+
+/**
+ * How MCP clients start Rawi: this app's own binary in Node mode running the bundled MCP entry, so no
+ * separate Node.js is needed; or the HTTP endpoint of the running app with the API token.
+ */
+/** Send to the window if it is still open: on macOS jobs keep running after it is closed. */
+function toWindow(channel: string, payload: unknown) {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function mcpSpec(http: boolean) {
+  const entry = path.join(here, 'mcp-server.js');
+  const port = core.getAppSettings()['api.port'];
+  return {
+    name: 'rawi-studio',
+    stdio: { command: process.execPath, args: [entry], env: { ELECTRON_RUN_AS_NODE: '1' } },
+    http: { url: `http://127.0.0.1:${port}/mcp`, ...(http ? { token: core.apiToken() } : {}) },
+  };
+}
 
 ipcMain.handle('rawi', async (_e, method: keyof Api, args: unknown[]) => {
   const fn = api[method] as ((...a: unknown[]) => unknown) | undefined;
@@ -300,6 +593,8 @@ function captureForQa(w: BrowserWindow, out: string) {
 
 app.whenReady().then(() => {
   core.openDb();
+  nativeTheme.themeSource = core.getAppSettings().theme;
+  restartApi();
   protocol.handle('rawi-audio', (req) => {
     const u = new URL(req.url);
     const id = decodeURIComponent(u.pathname.replace(/^\//, ''));
@@ -310,9 +605,20 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).toString(), { headers: req.headers });
   });
   createWindow();
+  updater.initUpdater((s) => {
+    toWindow('rawi:update', s);
+  });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+// The local API keeps serving while the app runs (on macOS, also with no window open).
+app.on('before-quit', () => {
+  apiServer?.close();
+  apiServer = null;
+  // Only the local model server this app started (one the CLI left running keeps going).
+  core.stopSidecar({ ownOnly: true }).catch(() => {});
 });
 
 app.on('window-all-closed', () => {

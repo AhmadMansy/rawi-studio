@@ -52,8 +52,13 @@ function installedExe(): string | null {
         ]
       : process.platform === 'darwin'
         ? [
-            '/Applications/Voxarium.app/Contents/MacOS/Voxarium',
-            path.join(os.homedir(), 'Applications/Voxarium.app/Contents/MacOS/Voxarium'),
+            // RAWI_APPS_ROOT replaces the Applications folders (tests).
+            ...(process.env.RAWI_APPS_ROOT
+              ? [path.join(process.env.RAWI_APPS_ROOT, 'Voxarium.app/Contents/MacOS/Voxarium')]
+              : [
+                  '/Applications/Voxarium.app/Contents/MacOS/Voxarium',
+                  path.join(os.homedir(), 'Applications/Voxarium.app/Contents/MacOS/Voxarium'),
+                ]),
           ]
         : ['/opt/Voxarium/voxarium', '/usr/bin/voxarium'];
   return candidates.find((c) => c && fs.existsSync(c)) ?? null;

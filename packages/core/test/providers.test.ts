@@ -41,6 +41,10 @@ describe('providers', () => {
         'fish',
         'minimax',
         'voxarium',
+        'voicestudio',
+        'openai-compatible',
+        'deepgram',
+        'inworld',
       ]),
     );
     for (const p of PROVIDERS) expect(p.defaultModel, p.id).toBeTruthy();

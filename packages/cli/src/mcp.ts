@@ -7,8 +7,12 @@ import { z } from 'zod';
 
 /*
  * MCP server for Rawi Studio. It works on the same database as the desktop app, so
- * anything Claude does shows up in the app, and the reverse.
- * API keys are never returned. Generation is capped per call and per day (Settings).
+ * anything an agent does shows up in the app, and the reverse. Two transports:
+ *  - stdio: `rawi mcp` (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI, Zed, …)
+ *  - Streamable HTTP: http://127.0.0.1:<port>/mcp with a bearer token (server.ts), for clients that
+ *    prefer a URL, containers, and tools on the same machine that cannot spawn a process.
+ * API keys and the API token are never returned. Generation is capped per call and per day
+ * (Settings). Webhooks are not managed over MCP: they send data to other addresses.
  */
 
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] });
@@ -57,7 +61,14 @@ const voicingShape = z
 
 const lineShape = z.object({
   key: z.string().describe('Stable id; becomes the file name on export'),
-  text: z.string(),
+  text: z.string().describe('What is said; for kind sfx/music, the prompt describing the sound'),
+  kind: z
+    .enum(['speech', 'sfx', 'music'])
+    .optional()
+    .describe('speech (default), sfx (sound effect from the text as a prompt) or music'),
+  startMs: z.number().int().nullable().optional().describe('Cue start on a timeline (dubbing, subtitles), ms'),
+  endMs: z.number().int().nullable().optional(),
+  section: z.string().nullable().optional().describe('Chapter, scene or screen'),
   tashkeel: z.string().nullable().optional().describe('Fully diacritized version to speak instead of text'),
   character: z.string().optional().describe('Cast name; its voice comes from the project cast'),
   style: z.string().optional(),
@@ -93,7 +104,23 @@ const projectArg = z.string().describe('Project name or id');
 const MAX_LINES_RETURNED = 500;
 
 export async function runMcp(): Promise<void> {
-  const server = new McpServer({ name: 'rawi-studio', version: '0.1.0' });
+  const server = createMcpServer();
+  await server.connect(new StdioServerTransport());
+  // Deliveries started by tools finish before the process exits.
+  process.stdin.on('close', () => {
+    core.flushWebhooks(10_000).finally(() => process.exit(0));
+  });
+}
+
+/** All tools and prompts, on a fresh server (one per stdio process, or per HTTP request). */
+export function createMcpServer(): McpServer {
+  const server = new McpServer(
+    { name: 'rawi-studio', version: '0.2.0' },
+    {
+      instructions:
+        'Rawi Studio makes voice-over, sound effects and music for apps, games, videos and audiobooks. Typical flow: list_projects or create_project → import_script (or transcribe_media for a video) → voice_library / list_voices to pick voices → estimate → generate → check_takes / review_queue → export (files for an app or engine) or assemble (one file: dub track or audiobook). Arabic: use quran_spans before tashkeel and never diacritize Quran yourself. Always estimate before large generations and report the cost; publish to crowd or clone voices only when the user asks.',
+    },
+  );
 
   server.registerTool(
     'list_providers',
@@ -198,6 +225,8 @@ export async function runMcp(): Promise<void> {
         voicing: voicingShape.optional(),
         cast: z.record(z.string(), voicingShape).optional().describe('Replaces the whole cast'),
         export: z.object(exportShape).optional(),
+        sfx: voicingShape.optional().describe('Generator for sound-effect lines, e.g. {"provider":"elevenlabs"}'),
+        music: voicingShape.optional().describe('Generator for music lines'),
       },
     },
     wrap(({ project, export: exp, ...patch }) => {
@@ -216,7 +245,12 @@ export async function runMcp(): Promise<void> {
         project: projectArg,
         content: z.string().optional(),
         path: z.string().optional().describe('Absolute path of a script file'),
-        format: z.enum(['auto', 'text', 'csv', 'tsv', 'json', 'yaml', 'srt', 'markdown']).optional(),
+        format: z
+          .enum(['auto', 'text', 'csv', 'tsv', 'json', 'yaml', 'srt', 'vtt', 'markdown', 'book'])
+          .optional()
+          .describe(
+            'book = long prose split into paragraph lines (audiobooks). A path ending in .epub is read as a book.',
+          ),
         mapping: z
           .object({
             key: z.string().optional(),
@@ -233,6 +267,10 @@ export async function runMcp(): Promise<void> {
     wrap(({ project, content, path: file, format, mapping }) => {
       const p = shared(project);
       if (!content && !file) throw new Error('Give content or path.');
+      if (file && /\.epub$/i.test(file)) {
+        const book = core.epubLines(fs.readFileSync(file));
+        return { title: book.title, parsed: book.lines.length, ...core.upsertLines(p.id, book.lines) };
+      }
       const text = content ?? fs.readFileSync(file as string, 'utf8');
       return core.importScript(p.id, text, { format, mapping, fileName: file ? path.basename(file) : undefined });
     }),
@@ -256,6 +294,8 @@ export async function runMcp(): Promise<void> {
         project: projectArg,
         keys: z.array(z.string()).optional(),
         status: z.array(z.enum(['draft', 'generated', 'approved', 'failed'])).optional(),
+        kind: z.array(z.enum(['speech', 'sfx', 'music'])).optional(),
+        section: z.string().optional(),
         search: z.string().optional(),
         limit: z.number().int().optional(),
         offset: z.number().int().optional(),
@@ -265,18 +305,38 @@ export async function runMcp(): Promise<void> {
       const p = shared(project);
       return core
         .getLines(p.id, { ...f, limit: Math.min(limit ?? 200, MAX_LINES_RETURNED) })
-        .map(({ id, key, text, tashkeel, character, style, notes, voice, status, approvedTakeId }) => ({
-          id,
-          key,
-          text,
-          tashkeel,
-          character,
-          style,
-          notes,
-          voice,
-          status,
-          approvedTakeId,
-        }));
+        .map(
+          ({
+            id,
+            key,
+            text,
+            tashkeel,
+            character,
+            style,
+            notes,
+            voice,
+            status,
+            approvedTakeId,
+            kind,
+            startMs,
+            endMs,
+            section,
+          }) => ({
+            id,
+            key,
+            kind,
+            section,
+            ...(startMs !== null ? { startMs, endMs } : {}),
+            text,
+            tashkeel,
+            character,
+            style,
+            notes,
+            voice,
+            status,
+            approvedTakeId,
+          }),
+        );
     }),
   );
 
@@ -394,10 +454,10 @@ export async function runMcp(): Promise<void> {
     'tashkeel',
     {
       description:
-        'Diacritize Arabic lines with an engine (claude or gemini; see list_tashkeel_engines). Each result is kept as a candidate per line; with apply=true it also replaces the unlocked words of the line (this drops the approval of changed lines). Words whose letters an engine changed are rejected. Quran spans, and Quran found but not yet marked (reported as quranUnmarked), are never sent to an engine. Costs API tokens; capped by the MCP per-call limit.',
+        'Diacritize Arabic lines with an engine (rawi-local, claude, gemini, mishkal or tashkeel-endpoint; see list_tashkeel_engines). Each result is kept as a candidate per line; with apply=true it also replaces the unlocked words of the line (this drops the approval of changed lines). Words whose letters an engine changed are rejected. Quran spans, and Quran found but not yet marked (reported as quranUnmarked), are never sent to an engine. Costs API tokens; capped by the MCP per-call limit.',
       inputSchema: {
         project: projectArg,
-        engine: z.string().describe('claude | gemini'),
+        engine: z.string().describe('rawi-local | claude | gemini | mishkal | tashkeel-endpoint'),
         model: z.string().optional(),
         keys: z.array(z.string()).optional().describe('Lines to diacritize; default all Arabic lines'),
         onlyMissing: z.boolean().optional().describe('Only lines with no tashkeel yet'),
@@ -412,7 +472,7 @@ export async function runMcp(): Promise<void> {
     'list_tashkeel_engines',
     {
       description:
-        'Tashkeel engines, their models, whether a key is set (never the key) and, for the local engine (rawi-local, free and offline), whether its model is downloaded.',
+        'Tashkeel engines, their models, whether a key (or server address) is set (never the key), whether the text goes to a server (mishkal, tashkeel-endpoint: the address is set in the app) and, for the local engine (rawi-local, free and offline), whether its model is downloaded.',
       inputSchema: {},
     },
     wrap(() => core.listTashkeelEngines()),
@@ -567,6 +627,38 @@ export async function runMcp(): Promise<void> {
   );
 
   server.registerTool(
+    'splice_take',
+    {
+      description:
+        "Fix words in a take with the same words from another take of the line (free, local): the cut falls in the quietest point between words, loudness is matched and the joins crossfade. Both takes need word timings (from the provider, or from check_takes with stt). Word indexes come from the take's timings (list_takes). The donor range defaults to the words aligned with the base range. Makes a new take; the originals stay.",
+      inputSchema: {
+        take_id: z.string().describe('The take to fix'),
+        from: z.number().int().min(0).describe('First word to replace (index in the take timings)'),
+        to: z.number().int().min(0).describe('Last word to replace (inclusive)'),
+        donor_take_id: z.string().describe('Another take of the same line'),
+        donor_from: z.number().int().min(0).optional(),
+        donor_to: z.number().int().min(0).optional(),
+        crossfade_ms: z.number().min(2).max(100).optional(),
+        approve: z.boolean().optional(),
+      },
+    },
+    wrap(({ take_id, from, to, donor_take_id, donor_from, donor_to, crossfade_ms, approve }) => {
+      shared(core.getLine(core.getTake(take_id).lineId).projectId);
+      return core.spliceTakes({
+        baseTakeId: take_id,
+        from,
+        to,
+        donorTakeId: donor_take_id,
+        donorFrom: donor_from,
+        donorTo: donor_to,
+        crossfadeMs: crossfade_ms,
+        approve,
+        source: 'mcp',
+      });
+    }),
+  );
+
+  server.registerTool(
     'check_takes',
     {
       description:
@@ -713,6 +805,184 @@ export async function runMcp(): Promise<void> {
     }),
   );
 
+  /* ------------------------------------------------ studio: dub, translate, books */
+
+  server.registerTool(
+    'transcribe_media',
+    {
+      description:
+        'First step of dubbing: turn a recording or video file into timed lines (speech-to-text with word timings; keys seg_001…, text, startMs/endMs). The audio is extracted locally and only speech is uploaded. A video becomes the background of the timeline for assemble. Paid and limited per MCP call in seconds (Settings).',
+      inputSchema: {
+        project: projectArg,
+        path: z.string().describe('Absolute path of an audio or video file'),
+        engine: z.enum(['elevenlabs', 'openai']).optional(),
+        model: z.string().optional(),
+        language: z.string().optional().describe('Spoken language (ISO 639-1); default the project language'),
+        pauseMs: z.number().int().optional().describe('New line after a pause this long (default 700)'),
+      },
+    },
+    wrap(({ project, path: file, ...o }) => core.transcribeToLines(shared(project).id, file, { ...o, source: 'mcp' })),
+  );
+
+  server.registerTool(
+    'translate_project',
+    {
+      description:
+        'Translate a project into another language: a paired project with the same keys, characters, sections and cue times (created as "<name> (<lang>)" unless target is given); sound-effect and music prompts are copied. Voices are copied unless copyVoices=false; check them with switch_provider or voice_library afterwards. Engines: claude (default) or gemini. Costs API tokens; capped by the MCP per-call limit.',
+      inputSchema: {
+        project: projectArg,
+        language: z.string().describe('Target language, ISO 639-1 (en, ar, fr, es, …)'),
+        target: z.string().optional(),
+        engine: z.enum(['claude', 'gemini']).optional(),
+        model: z.string().optional(),
+        keys: z.array(z.string()).optional(),
+        onlyMissing: z.boolean().optional(),
+        context: z.string().optional().describe('Audience and tone, e.g. "a game for 6-year-olds"'),
+        copyVoices: z.boolean().optional(),
+      },
+    },
+    wrap(async ({ project, ...o }) => {
+      const r = await core.translateProject(shared(project).id, { ...o, source: 'mcp' });
+      return {
+        project: r.project.name,
+        projectId: r.project.id,
+        translated: r.translated,
+        copied: r.copied,
+        failed: r.failed,
+      };
+    }),
+  );
+
+  server.registerTool(
+    'assemble',
+    {
+      description:
+        "Render a project into one audio file. mode sequence: clips in order with gaps and chapter markers per section (audiobooks, stories; format m4a gives chapters). mode timeline: each clip at its cue time, sped up (≤ maxTempo) when longer than its cue, optionally mixed over bedFile (the original video's audio) — the dub track. video: also write a copy of this video with the new track. Uses approved takes, else the newest.",
+      inputSchema: {
+        project: projectArg,
+        mode: z.enum(['sequence', 'timeline']).optional(),
+        keys: z.array(z.string()).optional(),
+        format: z.enum(['mp3', 'ogg', 'ogg-vorbis', 'm4a', 'wav']).optional(),
+        out: z.string().optional().describe('Output file; default <export dir>/<project>.<ext>'),
+        gapMs: z.number().int().optional(),
+        sectionGapMs: z.number().int().optional(),
+        fitToCue: z.boolean().optional(),
+        maxTempo: z.number().min(1).max(2).optional(),
+        bedFile: z
+          .string()
+          .nullable()
+          .optional()
+          .describe('timeline: original audio/video to mix under; null for none'),
+        bedGainDb: z.number().optional(),
+        loudnessLufs: z.number().optional(),
+        chapters: z.boolean().optional(),
+        video: z
+          .string()
+          .optional()
+          .describe('timeline: video to copy with the new soundtrack (written next to out as .mp4)'),
+      },
+    },
+    wrap(async ({ project, video, bedFile, ...o }) => {
+      const r = await core.assembleProject(shared(project).id, {
+        ...o,
+        ...(bedFile !== undefined ? { bedFile: bedFile ?? undefined } : {}),
+        source: 'mcp',
+      });
+      const videoOut = video
+        ? await core.muxVideo(video, r.file, r.file.replace(/\.[^.]+$/, '.dubbed.mp4'))
+        : undefined;
+      return { ...r, ...(videoOut ? { video: videoOut } : {}) };
+    }),
+  );
+
+  server.registerTool(
+    'voice_lab',
+    {
+      description:
+        'Make new voices. action providers: which providers can design, clone, make sound effects and music. design: candidate voices from a description (returns preview files to listen to; paid). save_design: keep one candidate (previewId) as a voice; it is added to the voice library. clone: a voice from recordings of a real person — ONLY when the user confirms that the speaker consented; set consent=true and consentBy to who confirmed. New voices go into the voice library; apply them with voice_library.',
+      inputSchema: {
+        action: z.enum(['providers', 'design', 'save_design', 'clone']),
+        provider: z.string().optional(),
+        description: z.string().optional().describe('design: gender, age, accent, pitch, character, mood'),
+        text: z.string().optional().describe('design: what the previews say'),
+        language: z.string().optional(),
+        previewId: z.string().optional(),
+        name: z.string().optional(),
+        files: z.array(z.string()).optional().describe('clone: absolute paths of clean recordings'),
+        consent: z.boolean().optional(),
+        consentBy: z.string().optional(),
+        removeNoise: z.boolean().optional(),
+        transcript: z.string().optional().describe('clone: what is said in the recordings, if known'),
+      },
+    },
+    wrap(async (a) => {
+      if (a.action === 'providers') return core.voiceLabProviders();
+      if (!a.provider) throw new Error('Give the provider.');
+      if (a.action === 'design')
+        return core.designVoice(
+          a.provider,
+          { description: a.description ?? '', text: a.text, language: a.language },
+          'mcp',
+        );
+      if (!a.name) throw new Error('Give the new voice a name.');
+      if (a.action === 'save_design') {
+        if (!a.previewId) throw new Error('Give the previewId of the candidate to keep.');
+        return core.saveDesignedVoice(a.provider, {
+          previewId: a.previewId,
+          name: a.name,
+          description: a.description ?? '',
+        });
+      }
+      return core.cloneVoice(
+        a.provider,
+        {
+          name: a.name,
+          description: a.description,
+          files: a.files ?? [],
+          language: a.language,
+          removeNoise: a.removeNoise,
+          transcript: a.transcript,
+          consent: a.consent === true,
+          consentBy: a.consentBy,
+        },
+        'mcp',
+      );
+    }),
+  );
+
+  server.registerTool(
+    'speak',
+    {
+      description:
+        'Say a short text with a voice, outside any project (quick tries, notifications, an agent reading something aloud). Returns the audio file path. voice: a voice library name, or give voicing. Cached by voice and text; counts toward the MCP per-call and per-day limits.',
+      inputSchema: {
+        text: z.string(),
+        voice: z.string().optional().describe('Voice library name'),
+        voicing: voicingShape.optional(),
+      },
+    },
+    wrap(async ({ text, voice, voicing }) => {
+      const v = resolveVoice(voice, voicing);
+      const r = await core.speak(v, text, { source: 'mcp' });
+      return { file: r.file, mime: r.mime, cached: r.cached, voicing: v };
+    }),
+  );
+
+  server.registerTool(
+    'add_audio_take',
+    {
+      description:
+        'Keep an audio file (a recording by a person, an edited clip) as a take of a line; approve=true makes it the one exported.',
+      inputSchema: { project: projectArg, key: z.string(), path: z.string(), approve: z.boolean().optional() },
+    },
+    wrap(async ({ project, key, path: file, approve }) => {
+      const line = core.getLines(shared(project).id, { keys: [key] })[0];
+      if (!line) throw new Error(`No line "${key}"`);
+      const ext = path.extname(file).slice(1);
+      return core.addAudioTake(line.id, fs.readFileSync(file), { ext, approve, source: 'mcp', provider: 'imported' });
+    }),
+  );
+
   server.registerPrompt(
     'voice_game_dialogue',
     {
@@ -755,5 +1025,83 @@ export async function runMcp(): Promise<void> {
     }),
   );
 
-  await server.connect(new StdioServerTransport());
+  server.registerPrompt(
+    'dub_video',
+    {
+      description: 'Dub a video into another language: transcribe, translate, voice, assemble over the original.',
+      argsSchema: {
+        video: z.string().describe('Path of the video'),
+        language: z.string().describe('Target language, e.g. en or ar'),
+        project: z.string().optional(),
+      },
+    },
+    ({ video, language, project }) => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Using the rawi-studio tools, dub ${video} into ${language}: create the project "${project ?? 'Dub'}" in the video's language if needed, transcribe_media the video, read a few lines with get_lines and fix obvious transcript errors with upsert_lines, then translate_project into ${language}. In the new project, pick one voice per speaker (voice_library / list_voices; set characters with upsert_lines and the cast with update_project), estimate and tell me the cost, generate after I agree, then assemble with mode timeline, bedFile the video, bedGainDb -20 and video=${video}. Report the warnings (lines that did not fit their cue) and suggest shorter wordings for them.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    'narrate_book',
+    {
+      description: 'Turn a book (EPUB, Markdown or text) into a chaptered audiobook.',
+      argsSchema: { file: z.string(), project: z.string().optional(), voice: z.string().optional() },
+    },
+    ({ file, project, voice }) => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Using the rawi-studio tools: create the project "${project ?? 'Audiobook'}", import ${file} (import_script; EPUB and format book split it into paragraph lines with chapters as sections). ${voice ? `Use the voice "${voice}" (voice_library apply).` : 'Suggest two narrator voices suited to the book and let me pick (voice_library, list_voices, speak a sample of each).'} Estimate the whole book and tell me the cost, then generate chapter by chapter after I agree (keys ch01_…), check_takes, regenerate flagged lines, and assemble with mode sequence, format m4a, chapters true.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    'sound_design',
+    {
+      description: 'Add sound effects and music cues to a game, app or story project.',
+      argsSchema: { project: z.string() },
+    },
+    ({ project }) => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Using the rawi-studio tools, read the lines of "${project}" (get_lines) and propose the sound effects (UI taps, success, failure, ambience, foley) and short music cues it needs, as lines with kind sfx or music, a short precise prompt each, and keys like sfx.door_open. Check which providers can make them (voice_lab providers) and set the project's sfx and music generators (update_project). After I agree, add them with upsert_lines, estimate, generate and export.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  return server;
+}
+
+/** A voice library name, or a voicing; with neither, the most recently used project's default voice. */
+function resolveVoice(name?: string, voicing?: Partial<core.Voicing>): core.Voicing {
+  if (name) {
+    const preset = core.listPresets().find((p) => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
+    if (!preset) throw new Error(`No saved voice "${name}". See voice_library action list.`);
+    return { ...preset.voicing, ...(voicing ?? {}) } as core.Voicing;
+  }
+  const base = core.listProjects()[0]?.settings.voicing ?? core.defaultProjectSettings().voicing;
+  const v = { ...base, ...(voicing ?? {}) } as core.Voicing;
+  if (voicing?.provider && voicing.provider !== base.provider && !voicing.model) {
+    const p = core.provider(voicing.provider);
+    v.model = p.defaultModel;
+    if (!voicing.voice) v.voice = p.defaultVoice;
+  }
+  return v;
 }

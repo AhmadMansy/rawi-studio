@@ -93,6 +93,11 @@ export async function processAudio(input: string, output: string, o: ProcessOpti
   await run(ffmpegPath(), args, { windowsHide: true });
 }
 
+/** Plain conversion; ffmpeg picks the codec from the output extension (flac, wav, …). */
+export async function convertAudio(input: string, output: string): Promise<void> {
+  await run(ffmpegPath(), ['-y', '-loglevel', 'error', '-i', input, output], { windowsHide: true });
+}
+
 /* ------------------------------------------------------------------ analysis */
 
 /** Decode any audio file to mono 16-bit PCM at `rate`. */

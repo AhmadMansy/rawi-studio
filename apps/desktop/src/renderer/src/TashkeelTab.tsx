@@ -1,6 +1,7 @@
 import { hasArabic, stripMarks } from '@rawi/core/arabic';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { api, type Line, type Project } from './api.ts';
+import { Icon } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
 import { cleanError, Field, useLoad, useToast } from './ui.tsx';
 
@@ -56,7 +57,8 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
 
   const run = async () => {
     if (!engine) return;
-    if (!engine.hasKey) return toast(t('needsKey', { name: engine.label }), 'error');
+    if (!engine.hasKey)
+      return toast(t(engine.server ? 'needsServerAddress' : 'needsKey', { name: engine.label }), 'error');
     const id = `tashkeel:${Date.now()}`;
     setJob({ id, done: 0, total: targets.length });
     try {
@@ -90,7 +92,11 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
               {engines?.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.label}
-                  {!e.hasKey ? ` (${t('keyMissing')})` : !e.ready ? ` (${t('notDownloaded')})` : ''}
+                  {!e.hasKey
+                    ? ` (${t(e.server ? 'serverMissing' : 'keyMissing')})`
+                    : !e.ready
+                      ? ` (${t('notDownloaded')})`
+                      : ''}
                 </option>
               ))}
             </select>
@@ -133,6 +139,8 @@ export function TashkeelTab({ project, lines, reload }: { project: Project; line
         </div>
         <p className="small muted">{t('applyHint')}</p>
         {engine?.local && <p className="small muted">{t('localEngineHint')}</p>}
+        {engine?.id === 'mishkal' && <p className="small muted">{t('mishkalEngineHint')}</p>}
+        {engine?.id === 'tashkeel-endpoint' && <p className="small muted">{t('endpointEngineHint')}</p>}
       </section>
 
       <QuranPanel project={project} onChanged={() => setTick((n) => n + 1)} reload={reload} />
@@ -349,7 +357,11 @@ function LineEditor({ lineId, engines, onSaved }: { lineId: string; engines: Eng
         onClick={(e) => pick(i, e.shiftKey)}
       >
         {data.chosen[i]}
-        {data.locks.includes(i) && <span aria-hidden> 🔒</span>}
+        {data.locks.includes(i) && (
+          <span className="lock-mark" aria-hidden>
+            <Icon name="lock" size={12} />
+          </span>
+        )}
       </button>,
     );
   }

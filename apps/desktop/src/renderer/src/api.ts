@@ -1,4 +1,5 @@
 import type { Api } from '../../main/index.ts';
+import type { UpdateStatus } from '../../main/updater.ts';
 
 type Fn = (...a: never[]) => unknown;
 type Client = {
@@ -10,9 +11,12 @@ declare global {
     rawi: {
       call: (method: string, ...args: unknown[]) => Promise<unknown>;
       onProgress: (cb: (p: Progress) => void) => () => void;
+      onUpdate: (cb: (s: UpdateStatus) => void) => () => void;
     };
   }
 }
+
+export type { UpdateStatus };
 
 export interface Progress {
   jobId: string;

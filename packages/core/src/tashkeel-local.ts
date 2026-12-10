@@ -83,6 +83,10 @@ export async function downloadLocalModel(
 
 /* ------------------------------------------------------------------ inference */
 
+/** onnxruntime-node 1.31 ships binaries for macOS arm64, Linux and Windows (x64, arm64), not macOS Intel. */
+export const localEngineSupported = (platform = process.platform, arch = process.arch) =>
+  !(platform === 'darwin' && arch === 'x64');
+
 type Ort = typeof import('onnxruntime-node');
 interface Loaded {
   run: (ids: BigInt64Array) => Promise<BigInt64Array>;
@@ -97,6 +101,10 @@ function load(): Promise<Loaded> {
     const st = localModelStatus();
     if (!st.ready) throw new Error('The local tashkeel model is not downloaded yet (about 5 MB). Download it first.');
     // Loaded on first use so the CLI and app start without the native runtime.
+    if (!localEngineSupported())
+      throw new Error(
+        'The local tashkeel engine does not run on Intel Macs (onnxruntime-node ships no macOS Intel build). Use Claude, Gemini or a cloud engine.',
+      );
     const ort = (await import('onnxruntime-node')) as unknown as Ort & { default?: Ort };
     const rt = (ort.InferenceSession ? ort : ort.default) as Ort;
     const s = await rt.InferenceSession.create(path.join(st.dir, LOCAL_MODEL.files[0]?.name ?? ''));

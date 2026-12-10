@@ -261,7 +261,7 @@ export function CrowdTab({ project, reload }: { project: Project; reload: () => 
                       {l.audioFix && (
                         <div className="row">
                           <span className="small muted">{t('crowdRecording')}:</span>
-                          {l.audioFix.takeId && <PlayButton url={takeUrl(l.audioFix.takeId)} label="▶" />}
+                          {l.audioFix.takeId && <PlayButton url={takeUrl(l.audioFix.takeId)} label={t('play')} />}
                           <span className="small muted grow">
                             {l.audioFix.by ? t('crowdBy', { name: l.audioFix.by }) : t('crowdVolunteer')} ·{' '}
                             {l.audioFix.score}

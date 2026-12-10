@@ -144,6 +144,9 @@ const SETTING_NEEDS: Record<keyof VoiceSettings, Capability> = {
   seed: 'seed',
   languageCode: 'languageCode',
   emotion: 'emotion',
+  durationSeconds: 'soundEffects',
+  loop: 'soundEffects',
+  promptInfluence: 'soundEffects',
 };
 
 /** Keep only what the provider understands; say what was dropped. */

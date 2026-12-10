@@ -245,3 +245,18 @@ export const setKey = (provider: string, value: string) => addKey(provider, valu
 export function deleteKey(provider: string): void {
   for (const r of storedRows(provider)) removeKey(r.id);
 }
+
+/*
+ * Other secrets Rawi owns (webhook signing secrets, the local API token): stored in the same keychain
+ * service under their own account names. Internal to core; never returned to the UI except where a
+ * secret is shown once on purpose (a new webhook secret, the API token on the Connect page).
+ */
+export function storeSecret(account: string, value: string): void {
+  writeSecret(account, value);
+}
+export function storedSecret(account: string): string | null {
+  return readSecret(account);
+}
+export function forgetSecret(account: string): void {
+  dropSecret(account);
+}

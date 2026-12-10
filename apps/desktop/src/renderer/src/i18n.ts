@@ -1,4 +1,6 @@
 import { createContext, useContext } from 'react';
+import { shellAr, shellEn } from './i18n-shell.ts';
+import { studioAr, studioEn } from './i18n-studio.ts';
 
 export type Lang = 'ar' | 'en';
 
@@ -260,7 +262,7 @@ const en = {
   shiftClickHint: 'Click a word to pick its form; Shift+click to select several words.',
   keyServicesTitle: 'Other services',
   keyServicesHint:
-    'Keys used by features other than voices: Anthropic for Claude tashkeel, and the publish token of your crowd page.',
+    'Keys used by features other than voices: Anthropic for Claude tashkeel, the address of a Mishkal server or a tashkeel endpoint (Hugging Face or your own), and the publish token of your crowd page.',
   notDownloaded: 'not downloaded',
   tabReview: 'Review',
   tabCrowd: 'Crowd',
@@ -400,11 +402,19 @@ const en = {
   modelDownloaded: 'Local tashkeel model downloaded',
   localEngineHint:
     'Runs on this computer: free, offline, a few milliseconds per line. Good as a first pass; check case endings, or compare with Claude or Gemini. Model: rawi-ensemble (Apache-2.0).',
+  needsServerAddress: 'Add the server address for {name} in Settings → Providers → Other services first.',
+  serverMissing: 'No server address',
+  mishkalEngineHint:
+    'Mishkal is a free, open-source, rule-based diacritizer. The text goes to the server address you set in Settings: one you run yourself (python3 interfaces/web/mishkal-webserver.py, http://127.0.0.1:8080) keeps it on your machine; the author’s public server (https://tahadz.com/mishkal) has no published terms and logs what it receives. Quran is never sent.',
+  endpointEngineHint:
+    'Sends the lines to the endpoint you set in Settings: a Hugging Face Inference Endpoint running a diacritization model, or your own server that takes the same request. Words whose letters change are rejected. Quran is never sent.',
 };
 
-export type Key = keyof typeof en;
+/* Strings are split by area (base here, shell, studio); each file must give both languages. */
+const enAll = { ...en, ...shellEn, ...studioEn };
+export type Key = keyof typeof enAll;
 
-const ar: Record<Key, string> = {
+const ar: Record<keyof typeof en, string> = {
   appName: 'راوي ستوديو',
   tagline: 'استوديو واحد لكل الأصوات',
   projects: 'المشاريع',
@@ -648,7 +658,8 @@ const ar: Record<Key, string> = {
   noCandidates: 'لا توجد نتائج محرّكات لهذا السطر بعد.',
   shiftClickHint: 'انقر كلمة لتختار شكلها، وShift+نقر لتحديد عدة كلمات.',
   keyServicesTitle: 'خدمات أخرى',
-  keyServicesHint: 'مفاتيح لميزات غير الأصوات: Anthropic لتشكيل Claude، ورمز النشر لصفحة التطوع.',
+  keyServicesHint:
+    'مفاتيح لميزات غير الأصوات: Anthropic لتشكيل Claude، وعنوان خادم مشكال أو نقطة تشكيل (Hugging Face أو خادمك)، ورمز النشر لصفحة التطوع.',
   notDownloaded: 'غير منزَّل',
   tabReview: 'المراجعة',
   tabCrowd: 'التطوع',
@@ -788,15 +799,24 @@ const ar: Record<Key, string> = {
   modelDownloaded: 'نُزّل نموذج التشكيل المحلي',
   localEngineHint:
     'يعمل على هذا الجهاز: مجاني وبلا إنترنت، وبضع أجزاء من الثانية لكل سطر. مناسب كتمريرة أولى؛ راجع أواخر الكلمات، أو قارنه بـClaude أو Gemini. النموذج: rawi-ensemble (Apache-2.0).',
+  needsServerAddress: 'أضف عنوان خادم {name} من الإعدادات ← المزوّدون ← خدمات أخرى أولًا.',
+  serverMissing: 'لا يوجد عنوان خادم',
+  mishkalEngineHint:
+    'مشكال مُشكِّل مجاني مفتوح المصدر يعتمد على القواعد. يُرسَل النص إلى عنوان الخادم الذي تضعه في الإعدادات: خادم تشغّله بنفسك (python3 interfaces/web/mishkal-webserver.py على http://127.0.0.1:8080) يُبقيه على جهازك، أما الخادم العام لمؤلّفه (https://tahadz.com/mishkal) فليست له شروط منشورة ويسجّل ما يصله. لا يُرسَل القرآن أبدًا.',
+  endpointEngineHint:
+    'يُرسل الأسطر إلى النقطة التي تضعها في الإعدادات: نقطة Hugging Face Inference Endpoint تشغّل نموذج تشكيل، أو خادمك الذي يقبل الطلب نفسه. تُرفض الكلمات التي تتغيّر حروفها. لا يُرسَل القرآن أبدًا.',
 };
 
-export const DICT: Record<Lang, Record<Key, string>> = { en, ar };
+export const DICT: Record<Lang, Record<Key, string>> = {
+  en: enAll,
+  ar: { ...ar, ...shellAr, ...studioAr },
+};
 
 export type T = (k: Key, vars?: Record<string, string | number>) => string;
 
 export function makeT(lang: Lang): T {
   return (k, vars) => {
-    let s = DICT[lang][k] ?? en[k];
+    let s = DICT[lang][k] ?? enAll[k];
     if (vars) for (const [n, v] of Object.entries(vars)) s = s.replaceAll(`{${n}}`, String(v));
     return s;
   };

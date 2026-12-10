@@ -18,6 +18,7 @@ import { approveTake, getLine, getLines, getProject, getTake, listTakes, upsertL
 import { takesDir } from './paths.ts';
 import { activeKeys } from './secrets.ts';
 import type { Line, Take } from './types.ts';
+import { emit } from './webhooks.ts';
 
 /*
  * Crowd validation: publish a project to a Rawi Crowd page (apps/crowd) where volunteers who know the
@@ -439,6 +440,7 @@ export async function pullCrowd(
   db()
     .prepare('UPDATE crowd_links SET pulled_at = ?, results = ? WHERE project_id = ?')
     .run(now(), JSON.stringify(results), p.id);
+  emit('crowd.pulled', { projectId: p.id, project: p.name, imported, approved });
   return { ...summarize(p.id, results), imported, approved };
 }
 

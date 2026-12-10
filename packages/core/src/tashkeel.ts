@@ -7,6 +7,7 @@ import { googleFailure } from './providers/http.ts';
 import { ProviderError } from './providers/types.ts';
 import { findQuran, type QuranMatch, quranAvailable, quranText } from './quran.ts';
 import { activeKeys, markKey, restingUntil } from './secrets.ts';
+import { SERVER_TASHKEEL_ENGINES } from './tashkeel-cloud.ts';
 import { localModelStatus, localTashkeel } from './tashkeel-local.ts';
 import type { Line, Source } from './types.ts';
 
@@ -27,7 +28,9 @@ import type { Line, Source } from './types.ts';
  *  - Claude: Messages API through the official SDK, structured JSON output, effort low.
  *  - Gemini: generateContent with a JSON response schema; shares the Gemini TTS keys.
  * Every engine gets the words as a JSON array and must give back the same letters; any word
- * whose letters changed is rejected and keeps its old form. Local ONNX engines come next.
+ * whose letters changed is rejected and keeps its old form.
+ * Local: rawi-local (tashkeel-local.ts). Servers at an address the user enters (M1c, checked
+ * 2026-12-10): Mishkal and a Hugging Face / custom inference endpoint (tashkeel-cloud.ts).
  */
 
 const db = () => openDb();
@@ -131,6 +134,8 @@ export interface TashkeelEngine {
   needsKey?: boolean;
   /** Runs on this computer (a model file that must be downloaded first). */
   local?: boolean;
+  /** Sends the text to a server whose address (`url` or `url|token`) is kept as its key. */
+  server?: boolean;
   models: TashkeelModel[];
   defaultModel: string;
   /** Diacritize lines given as word arrays. Must return the same shape. */
@@ -237,7 +242,12 @@ export const geminiTashkeel: TashkeelEngine = {
   },
 };
 
-export const TASHKEEL_ENGINES: TashkeelEngine[] = [localTashkeel, claudeTashkeel, geminiTashkeel];
+export const TASHKEEL_ENGINES: TashkeelEngine[] = [
+  localTashkeel,
+  claudeTashkeel,
+  geminiTashkeel,
+  ...SERVER_TASHKEEL_ENGINES,
+];
 
 const hasKeyFor = (e: TashkeelEngine) => e.needsKey === false || activeKeys(e.keyProvider).length > 0;
 
@@ -256,21 +266,28 @@ export function listTashkeelEngines() {
     defaultModel: e.defaultModel,
     hasKey: hasKeyFor(e),
     local: Boolean(e.local),
+    /** The text goes to a server at the address set in Settings (Mishkal, an inference endpoint). */
+    server: Boolean(e.server),
     /** Local engines: whether the model file is on this computer. */
     ready: e.local ? localModelStatus().ready : true,
   }));
 }
 
+const noKey = (e: { label: string; server?: boolean }) =>
+  e.server
+    ? `No server address for ${e.label}. Add one in Settings → Providers → Other services.`
+    : `No API key for ${e.label}. Add one in Settings → Providers.`;
+
 /** Same key rotation as speech: try each key in order; a resting key is skipped. */
 /** Shared by every keyed engine (tashkeel, speech-to-text). */
 export async function withKeys<T>(
-  engine: { label: string; keyProvider: string; needsKey?: boolean },
+  engine: { label: string; keyProvider: string; needsKey?: boolean; server?: boolean },
   model: string,
   fn: (key: string) => Promise<T>,
 ): Promise<T> {
   if (engine.needsKey === false) return fn('');
   const keys = activeKeys(engine.keyProvider);
-  if (!keys.length) throw new Error(`No API key for ${engine.label}. Add one in Settings → Providers.`);
+  if (!keys.length) throw new Error(noKey(engine));
   let lastErr: unknown;
   for (const k of keys) {
     if (restingUntil(engine.keyProvider, k.id, model)) continue;
@@ -386,7 +403,7 @@ export async function runTashkeel(projectId: string, opts: TashkeelRunOptions): 
   const model = opts.model || engine.defaultModel;
   if (engine.local && !localModelStatus().ready)
     throw new Error(`${engine.label} is not downloaded yet (about 5 MB). Download it first.`);
-  if (!hasKeyFor(engine)) throw new Error(`No API key for ${engine.label}. Add one in Settings → Providers.`);
+  if (!hasKeyFor(engine)) throw new Error(noKey(engine));
   let lines = getLines(p.id, opts.keys?.length ? { keys: opts.keys } : {}).filter((l) => hasArabic(l.text));
   if (opts.onlyMissing) lines = lines.filter((l) => !l.tashkeel);
   const chars = lines.reduce((a, l) => a + l.text.length, 0);

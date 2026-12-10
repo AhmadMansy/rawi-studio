@@ -49,17 +49,22 @@ revision counter and refreshes when Claude or the CLI changes a project.
 
 ## Milestones
 
-| #       | Scope                                                                                                                                                                                                                                                                                                           | Status                                                                                                                     |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 28), CLI, bilingual desktop UI, several keys per provider with automatic failover                   | **Done** (live provider calls not yet run: no keys on the machine)                                                         |
-| **M1a** | Tashkeel with LLMs (Claude, Gemini), each result kept per line, side-by-side comparison, per-word picker, word locks; Quran spans from the verified Uthmani text (Tanzil) with detection of Quran in ordinary spelling                                                                                          | **Done** (engine calls checked with mocks only: no keys on the machine)                                                    |
-| **M1b** | Local tashkeel: rawi-ensemble (Apache-2.0, 5 MB int8 ONNX, pinned and checksum-checked) on onnxruntime-node, free and offline; every engine leaves Quran it detects alone even when unmarked                                                                                                                    | **Done**                                                                                                                   |
-| **M1c** | Cloud tashkeel APIs, behind the same engine interface                                                                                                                                                                                                                                                           | Later                                                                                                                      |
-| **M2a** | Providers: Azure Speech, Google Cloud TTS, OpenAI, Amazon Polly, Cartesia, Fish Audio, MiniMax, Voxarium (local); export presets for web, mobile, Unity, Godot                                                                                                                                                  | **Done** (request shapes checked against each provider's docs and their live bad-key replies; real generation not yet run) |
-| **M2b** | Voice library across providers (saved voices with model, style and settings, also used as presets; browse, star, compare one sentence in several voices; samples cached); whole-project provider switch with gender/language-matched suggestions; Azure `<phoneme>` from lexicon IPA                            | **Done** (checked with fake providers; real Azure IPA not yet run)                                                         |
-| **M3**  | QA: audio checks (empty, clipping, quiet, silences, long pauses, speaking rate against the project); hear takes back with speech-to-text (ElevenLabs Scribe, OpenAI) and flag text mismatches; review queue with waveform, word marks and keyboard; word timings from the transcript for providers without them | **Done** (speech-to-text checked with mocks only: no keys on the machine)                                                  |
-| **M3b** | Crowd validation: publish a project to a volunteer page (Rawi Crowd, Cloudflare Worker + D1 + R2) where people who know the language vote on the text/translation and the audio, suggest fixes and record their own takes; pull results back (recordings become takes, text fixes applied on request)           | **Done** (checked against a local Worker; Google sign-in, Turnstile and a real deployment not yet run)                     |
-| **M4**  | Sound effects, music, voice design and cloning, translate-and-voice (AR↔EN), word splicing between takes, Python sidecar models, packaging (installer, auto-update)                                                                                                                                             |                                                                                                                            |
+| #       | Scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                                                                                                                                                                          |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 28), CLI, bilingual desktop UI, several keys per provider with automatic failover                                                                                                                                                                          | **Done** (live provider calls not yet run: no keys on the machine)                                                                                                              |
+| **M1a** | Tashkeel with LLMs (Claude, Gemini), each result kept per line, side-by-side comparison, per-word picker, word locks; Quran spans from the verified Uthmani text (Tanzil) with detection of Quran in ordinary spelling                                                                                                                                                                                                                                                 | **Done** (engine calls checked with mocks only: no keys on the machine)                                                                                                         |
+| **M1b** | Local tashkeel: rawi-ensemble (Apache-2.0, 5 MB int8 ONNX, pinned and checksum-checked) on onnxruntime-node, free and offline; every engine leaves Quran it detects alone even when unmarked                                                                                                                                                                                                                                                                           | **Done**                                                                                                                                                                        |
+| **M1c** | Tashkeel servers behind the same engine interface: Mishkal (self-hosted or its public server) and any Hugging Face / custom inference endpoint (no hosted vendor API is alive, documented and commercially usable today)                                                                                                                                                                                                                                               | **Done** (Mishkal checked live against its public server; the endpoint engine with mocks only)                                                                                  |
+| **M2a** | Providers: Azure Speech, Google Cloud TTS, OpenAI, Amazon Polly, Cartesia, Fish Audio, MiniMax, Voxarium (local); export presets for web, mobile, Unity, Godot                                                                                                                                                                                                                                                                                                         | **Done** (request shapes checked against each provider's docs and their live bad-key replies; real generation not yet run)                                                      |
+| **M2b** | Voice library across providers (saved voices with model, style and settings, also used as presets; browse, star, compare one sentence in several voices; samples cached); whole-project provider switch with gender/language-matched suggestions; Azure `<phoneme>` from lexicon IPA                                                                                                                                                                                   | **Done** (checked with fake providers; real Azure IPA not yet run)                                                                                                              |
+| **M3**  | QA: audio checks (empty, clipping, quiet, silences, long pauses, speaking rate against the project); hear takes back with speech-to-text (ElevenLabs Scribe, OpenAI) and flag text mismatches; review queue with waveform, word marks and keyboard; word timings from the transcript for providers without them                                                                                                                                                        | **Done** (speech-to-text checked with mocks only: no keys on the machine)                                                                                                       |
+| **M3b** | Crowd validation: publish a project to a volunteer page (Rawi Crowd, Cloudflare Worker + D1 + R2) where people who know the language vote on the text/translation and the audio, suggest fixes and record their own takes; pull results back (recordings become takes, text fixes applied on request)                                                                                                                                                                  | **Done** (checked against a local Worker; Google sign-in, Turnstile and a real deployment not yet run)                                                                          |
+| **M4a** | Studio: line kinds (speech, sound effect, music), cue times and sections; voice lab (design a voice from a description, clone with recorded consent); sound effects and music from prompts; translate-and-voice into a paired project; dubbing (recording/video → timed lines → translate → voice → timeline mix over the original → dubbed video); audiobooks (EPUB/Markdown/prose → paragraphs with chapters → M4B with chapter markers); recording takes in the app | **Done** (engine checked with fake providers and real ffmpeg; provider calls checked with mocks only)                                                                           |
+| **M4b** | Connect: local HTTP API (REST, OpenAI-compatible `/v1/audio/speech`, OpenAPI, MCP over Streamable HTTP) with a keychain token; one-click MCP setup for 20 clients (Claude Code/Desktop, Cursor, VS Code, Copilot, Windsurf/Devin, Codex, Gemini CLI, Zed, Cline, LM Studio, Goose, Continue, Junie, opencode, Kiro, Warp…); MCP runs on the app's own binary (no Node needed); signed webhooks                                                                         | **Done** (server and MCP-over-HTTP checked end to end in tests; client configs checked against each client's docs, 2026-12-10)                                                  |
+| **M2c** | Providers: any OpenAI-compatible endpoint (Kokoro-FastAPI, LocalAI, Speaches…), VoiceStudio (local), Deepgram Aura, Inworld TTS; voice design/clone/SFX/music on ElevenLabs, Cartesia, MiniMax, Fish                                                                                                                                                                                                                                                                   | **Done** (request shapes checked against docs on 2026-12-10; LMNT shut down, not included)                                                                                      |
+| **UI**  | Redesign: launchpad home with getting-started checklist, command palette (⌘K), shortcuts, light/dark/system theme, SVG icon set, grouped project tabs, Voice lab, Connect and Studio pages                                                                                                                                                                                                                                                                             | **Done**                                                                                                                                                                        |
+| **M4c** | Word splicing between takes; local models in a Python sidecar (Chatterbox Multilingual with Arabic and cloning, Kokoro); signed installers (Developer ID + notarization, Authenticode or Azure Trusted Signing, only when secrets are set) and auto-update from GitHub releases                                                                                                                                                                                        | **Done** (splicing checked with real audio in the app; sidecar checked with its test engine, the real models not run here; signing, notarization and a full update not yet run) |
+| **M5**  | Intel/universal macOS builds, a first signed and notarized release, an end-to-end update test, SILMA TTS as a second Arabic local engine, cloud tashkeel (M1c)                                                                                                                                                                                                                                                                                                         | **In progress**: Intel build in the release workflow (merged `latest-mac.yml`); update tested locally up to Squirrel.Mac refusing the ad-hoc signature; SILMA engine added but not yet run; M1c done. Waiting on signing accounts for the first signed release |
 
 ## Quran rule
 
@@ -84,6 +89,19 @@ Face, pinned to a revision and checked by SHA-256) and is the default; Claude an
 The local model gives harakat, shadda, sukun, tanween and the dagger alef; hamza and madda stay as
 written. When the verified Quran text is downloaded, Quran found in a line is left alone by every
 engine even before it is marked as a span, and the run reports it.
+
+## Tashkeel servers (M1c, checked 2026-12-10)
+
+- No hosted Arabic diacritization API is alive, documented and usable commercially: Farasa's API hosts no
+  longer resolve (and it was research-only), Zyla's listing is an anonymous resale with no data terms, Azure,
+  Google and AWS have none, and Hugging Face's serverless inference serves no diacritization model.
+- So two engines take a server address, kept in the keychain like a key (`url` or `url|token`, rotated the
+  same way; Settings → Other services): `mishkal` (Mishkal, GPL, rule-based; `GET /ajaxGet?action=TashkeelText&lastmark=1`;
+  self-hosted on `127.0.0.1:8080`, or the author's public server `tahadz.com/mishkal`, which has no
+  published terms and logs the text) and `tashkeel-endpoint` (a Hugging Face Inference Endpoint or any
+  server taking `{"inputs": [...]}` and returning `[{"generated_text"}]`; one line per request when a list is
+  refused). Both cut lines at Quran spans, so those words are never sent, and match the answer back to the
+  original words by their letters; a word whose letters changed is rejected, never guessed.
 
 ## Voice library and pronunciation
 
@@ -136,16 +154,106 @@ AI version was voted down and the comments for each line.
 
 `list_providers`, `list_models`, `list_voices`, `list_projects`, `create_project`, `update_project`,
 `import_script`, `upsert_lines`, `get_lines`, `delete_lines`, `lexicon`, `estimate`, `generate`,
-`list_takes`, `approve_take`, `import_audio_folder`, `export`, `usage`, `tashkeel`,
+`list_takes`, `approve_take`, `splice_take`, `add_audio_take`, `import_audio_folder`, `export`, `assemble`, `usage`, `tashkeel`,
 `list_tashkeel_engines`, `local_tashkeel_model`, `get_tashkeel`, `edit_tashkeel`, `quran_spans`, `voice_library`,
-`switch_provider`, `check_takes`, `review_queue`, `crowd`; prompt `voice_app_strings`.
+`voice_lab`, `switch_provider`, `check_takes`, `review_queue`, `translate_project`, `transcribe_media`, `speak`,
+`crowd`; prompts `voice_app_strings`, `voice_game_dialogue`, `dub_video`, `narrate_book`, `sound_design`.
 
 Guardrails: per-call and per-day character limits for MCP (Settings), projects can be hidden from
-MCP, keys are never returned.
+agents and the API, keys and the API token are never returned. Webhooks are not managed over MCP
+(they send data elsewhere). Cloning needs `consent: true` and is only done when the user asks.
+
+## Studio (M4a, checked 2026-12-10)
+
+- **Line kinds**: `speech` (a voice), `sfx` and `music` (the text is the prompt). Sound lines use the
+  project's generator for that kind (default ElevenLabs: `eleven_text_to_sound_v2`, `music_v1`), skip the
+  lexicon, and are hashed with their kind so a changed kind is regenerated. Import: `[SFX] …`, `[Music] …`
+  in text/Markdown, or a `type`/`kind` column.
+- **Cues and sections**: SRT and WebVTT keep start/end times (and `<v Speaker>`); CSV may have
+  `start`/`end` (timecode or ms) and `section`/`chapter`/`scene`; Markdown headings name the section.
+- **Voice lab**: design (description → candidates → keep one), clone (files or microphone, WebM converted
+  to WAV; consent checkbox and "confirmed by" kept in the library notes), try sounds and add them as lines.
+  New voices are saved in the voice library.
+- **Translate**: Claude (structured output, server-side refusal fallback) or Gemini; batches of 40 lines with
+  speaker and notes; placeholders, names and Quran quotes kept; a paired project `<name> (<lang>)` with the
+  same keys, cues and sections; `settings.translatedFrom` remembers the pairing.
+- **Dub**: `transcribeToLines` extracts 16 kHz mono speech with ffmpeg, transcribes with word timings
+  (Scribe / Whisper) and groups words into lines at pauses and sentence ends. Assemble `timeline` places
+  each take at its cue, speeds it up to `maxTempo` (atempo, pitch kept) when longer than the cue, warns
+  when it still does not fit, mixes it over the original at `bedGainDb`, and can mux the track back onto
+  the video.
+- **Audiobooks**: EPUB is read with a built-in zip reader (spine order, chapter titles from headings,
+  DRM refused); prose is split by paragraph and at sentence ends under 1,200 characters. Assemble
+  `sequence` adds gaps, a longer gap and a chapter per section, writes M4A/M4B chapters and a JSON.
+- Assembly streams PCM to a scratch file on disk, so long books do not need memory.
+- **Word splicing** (M4c, `splice.ts`): fix words of a take with the same words from another take of the
+  line (Review → "Fix words from another take", MCP `splice_take`, `rawi splice`, `POST /v1/takes/{id}/splice`).
+  Both takes need word timings (provider or speech-to-text). The donor words are found by the same word
+  alignment as QA; each cut falls at the quietest 5 ms in the pause between words, aiming 30 ms outside
+  the word so the take being fixed keeps its own pauses; the donor is matched in loudness (±6 dB) and
+  both joins are equal-power crossfades (20 ms). The result is a new take with shifted word timings (so it
+  can be spliced again); the originals stay.
+- **Design and clone details**: designed candidates are kept on disk next to their preview with the
+  provider's state (no secrets), so a candidate can be saved from another process (CLI) or after a
+  restart. A clone can carry the transcript of its recording (Fish `texts` for a single file, VoiceStudio
+  `ref_text`).
+
+## Local models (M4c, Python sidecar, checked 2026-12-10)
+
+- Rawi runs open TTS models on the user's computer in its own Python environment, managed from
+  Settings → Local models or `rawi sidecar status|install <engine>|start|stop|remove|log`. It uses `uv` if
+  present, else Python ≥ 3.10, and keeps everything in `<data>/sidecar` (venv, models as `HF_HOME`, cloned
+  voices, log). The server (`packages/sidecar/rawi_sidecar.py`, standard library only) listens on
+  127.0.0.1 with a random bearer token and a Host check, starts by itself when a line needs it, and stops
+  with the app (or when its parent dies). It is the keyless provider `sidecar` ("Local models").
+- Engines: **Chatterbox Multilingual** (Resemble AI, `chatterbox-tts` 0.1.7, MIT code and weights, 23
+  languages including Arabic, zero-shot cloning from ~10 s, Perth watermark on all output, upstream
+  archived since August 2026) and **Kokoro 82M** (hexgrad, `kokoro` 0.9.4, Apache-2.0; English, Spanish,
+  French, Hindi, Italian, Portuguese voices; no Arabic, no cloning). A `dummy` engine (sine tones) serves
+  tests. Left out because their weights are non-commercial: XTTS-v2 (CPML), MMS-TTS, F5-TTS, OmniVoice,
+  OuteTTS 1B. **SILMA TTS** (M5, `silma-tts` 1.0.5, MIT code, Apache-2.0 weights, an F5-TTS model; Arabic +
+  English, cloning from up to 8 s) is added as engine `silma`: installed without its NeMo number normaliser
+  (pynini has wheels for Linux x86_64 only, the sidecar stubs the import), default voice SILMA's
+  commercial-use reference voice. Installed once in a test folder (model loaded on Apple silicon); generation
+  and cloning **not yet run**.
+- Checked for real with the dummy engine (venv, start, synthesize, clone, delete); Chatterbox and Kokoro
+  follow their documented APIs but have not been run here.
+
+## Releases and updates (M4c, checked 2026-12-10)
+
+- Packaging is `apps/desktop/electron-builder.ts` (not YAML, so signing follows the secrets that are set).
+  macOS: Developer ID with hardened runtime, `build/entitlements.mac.plist` (JIT, native modules,
+  microphone) and notarization (Apple API key or Apple ID) when `CSC_LINK`/`CSC_NAME` and the Apple
+  credentials are set; otherwise ad-hoc. Windows: Authenticode from a `.pfx` (`WIN_CSC_LINK`) or Azure
+  Trusted Signing. The Release workflow passes the secrets per OS and attaches `latest*.yml` and
+  `*.blockmap` for the updater. Package with `pnpm exec electron-builder` (through `npx` the keyring module
+  is left out).
+- The app updates itself with electron-updater from the GitHub releases of `RAWI_RELEASE_REPO` (default
+  `AhmadMansy/rawi-studio`): a check 20 s after start and at most once a day (can be turned off),
+  background download, "Restart to update", prereleases only on the beta channel. Builds that cannot
+  replace themselves (ad-hoc signed macOS, Linux tar.gz, an app run from a disk image) only point to the
+  release page. See `docs/RELEASING.md`.
+
+## Connect (M4b, checked 2026-12-10)
+
+- **Local API** (`rawi serve`, or the app: Connect → Local API): 127.0.0.1 only, Host header checked (DNS
+  rebinding), browsers refused unless their origin is allowed, a token from the keychain
+  (`RAWI_API_TOKEN` overrides). REST over projects, lines, takes (upload audio), estimate, generate,
+  check, review, export, assemble, translate, usage, webhooks; `/v1/audio/speech` is OpenAI-compatible
+  (voice = library name or `provider:voiceId`, model `provider/model`); `/openapi.json`; `/mcp` is MCP
+  over Streamable HTTP (stateless). API calls have their own per-call/per-day limits (`api.*`).
+- **MCP clients** (`packages/core/src/mcp-clients.ts`): config file, format and docs link per client and
+  OS; install edits only Rawi's entry (JSONC comments kept, Codex TOML table, Goose/Continue YAML) after
+  a `.bak` copy, and refuses files it cannot parse. stdio runs the app binary with
+  `ELECTRON_RUN_AS_NODE=1` and the bundled `out/main/mcp-server.js`; the CLI uses `node cli.ts mcp`.
+- **Webhooks**: events `generation.completed`, `take.approved`, `export.completed`, `qa.completed`,
+  `translation.completed`, `assemble.completed`, `voice.created`, `crowd.pulled`; JSON POST signed with
+  `X-Rawi-Signature: sha256=HMAC(secret, "<timestamp>.<body>")`; retried 3 times on network errors, 5xx
+  and 429; the last 200 deliveries are logged per hook.
 
 ## Provider notes (checked 2026-12-06)
 
-Hume's TTS API was retired on 2026-11-13, so it is not included. Each adapter's header comment
+Hume's TTS API was retired on 2026-11-13 and LMNT has shut down, so neither is included. Each adapter's header comment
 records what was checked and when.
 
 - **Gemini**: 3.8 Flash TTS / Flash-Lite TTS use the Interactions API; the 2.5/3.1 preview models use
