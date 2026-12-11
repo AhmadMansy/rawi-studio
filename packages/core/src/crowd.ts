@@ -21,7 +21,7 @@ import type { Line, Take } from './types.ts';
 import { emit } from './webhooks.ts';
 
 /*
- * Crowd validation: publish a project to a Rawi Crowd page (apps/crowd) where volunteers who know the
+ * Crowd validation: publish a project to a Rawi Crowd page (sanabel-contribute repo) where volunteers who know the
  * language check the text (translation) and the audio, vote, suggest fixes and record their own takes.
  * Rawi stays the source: the page never changes a project. `pullCrowd` reads the results back; winning
  * recordings come in as takes (source "crowd"), and text fixes wait until someone applies them.

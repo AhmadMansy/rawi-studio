@@ -5,8 +5,6 @@ allowBuilds:
   electron: true
   esbuild: true
   ffmpeg-static: true
-  # Cloudflare's local runtime (apps/crowd): its install script fetches the workerd binary.
-  workerd: true
   # Its install script only fetches optional CUDA files; the CPU binaries ship in the package.
   onnxruntime-node: false
   # Squirrel.Windows only; the Windows build uses NSIS.
@@ -14,14 +12,3 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "@fontsource/amiri-quran@5.3.1"
   - "@fontsource/ibm-plex-sans-arabic@5.3.1"
-  - "@better-auth/core@1.7.30"
-  - "@better-auth/drizzle-adapter@1.7.30"
-  - "@better-auth/kysely-adapter@1.7.30"
-  - "@better-auth/memory-adapter@1.7.30"
-  - "@better-auth/mongo-adapter@1.7.30"
-  - "@better-auth/prisma-adapter@1.7.30"
-  - "@better-auth/telemetry@1.7.30"
-  - "@cloudflare/workers-utils@0.62.0"
-  - better-auth@1.7.30
-  - miniflare@5.20261203.0-beta
-  - wrangler@4.171.1

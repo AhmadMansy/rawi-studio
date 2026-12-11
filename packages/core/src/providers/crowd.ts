@@ -1,7 +1,7 @@
 import type { KeyService } from './anthropic.ts';
 
 /*
- * The publish token of a Rawi Crowd page (apps/crowd). It is not a voice provider: it only lets Rawi
+ * The publish token of a Rawi Crowd page (sanabel-contribute repo). It is not a voice provider: it only lets Rawi
  * publish projects to the page and read the results back. The page owner sets it as the Worker secret
  * PUBLISH_TOKEN (`wrangler secret put PUBLISH_TOKEN`) and adds the same value here.
  */

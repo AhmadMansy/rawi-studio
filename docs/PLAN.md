@@ -130,7 +130,7 @@ Gemini audio was left out: its docs moved to a new API and the model names could
 
 ## Crowd validation (Rawi Crowd)
 
-Volunteers who know a language check what Rawi made, on a public page (`apps/crowd`) that a team hosts on
+Volunteers who know a language check what Rawi made, on a public page (the `sanabel-contribute` repo) that a team hosts on
 its own site (e.g. under `/contribute/`). For each line they see the original text (from the source project:
 the project it was translated from, same keys), the text in the target language and the audio. They vote up
 or down on every version, including other volunteers' suggestions and recordings, and, once signed in with
@@ -142,7 +142,7 @@ Score = up − down; the best version wins (the AI's on ties) and is verified at
 64 kbps MP3) and pulls: winning recordings become takes (provider `crowd`), text fixes wait for "apply".
 The page never edits a project. Contributors give the publisher a perpetual free licence (terms page) and can
 delete their account and contributions. Hosting: Cloudflare Workers free plan ($0, stops at daily limits
-instead of billing) or Workers Paid ($5/month). Setup: `apps/crowd/README.md`.
+instead of billing) or Workers Paid ($5/month). Setup: that repo's README.
 
 To keep volunteers coming back: a down vote can say why (wrong meaning, spelling, mispronounced, robotic…),
 signed-in volunteers discuss a line in comments, the home page filters projects by language, and everyone

@@ -13,11 +13,6 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
   - SQLite via built-in `node:sqlite` instead of Postgres + Drizzle: single-user local app. Works in
     both Node 24 and Electron 45 without native rebuilds.
 - `@napi-rs/keyring` (N-API, no rebuild) for keys; `ffmpeg-static` for audio.
-- `apps/crowd` (category W2): React Router 8 framework mode on one Cloudflare Worker, D1 + Drizzle (schema and
-  migrations; queries are raw D1 SQL in `crowd.server.ts`), R2 for audio, Better Auth (Google) + Turnstile.
-  **Deviations, on purpose:** D1 instead of Postgres + Hyperdrive (the owner wanted a fixed, low cost: $0 free
-  plan or $5/month, nothing else to run; Drizzle keeps a move to Postgres possible); plain CSS instead of
-  Tailwind + shadcn (same look and logical-property rules as the desktop app, small client bundle).
 
 ## Layout
 
@@ -41,10 +36,10 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
 - `apps/desktop` — `src/main` (IPC API object, `rawi-audio://` protocol, `updater.ts`), `src/preload`,
   `src/renderer/src` (React; strings in `i18n.ts`, `i18n-shell.ts` and `i18n-studio.ts`, both `ar` and `en`
   required for every key).
-- Crowd validation: `packages/core/src/crowd-protocol.ts` (the contract, shared with the page; no Node
+- Crowd validation: `packages/core/src/crowd-protocol.ts` (the contract; the page keeps a copy, so change both together; no Node
   imports), `crowd.ts` (link, publish, pull, apply; `crowd_links` table), `providers/crowd.ts` (publish
-  token as a key service). `apps/crowd` is the volunteer page (see its README): `workers/app.ts` (publisher
-  API, auth, media, then React Router), `app/lib/crowd.server.ts` (all crowd data logic), `app/db/schema.ts`.
+  token as a key service). The volunteer page itself is a separate repo, `sanabel-contribute` (served at
+  https://sanabelapps.com/contribute/); Rawi only talks to it over this API.
 
 ## Commands
 
@@ -56,7 +51,6 @@ RAWI_DATA_DIR=<tmp> ...             # use a throwaway data folder for tests/QA
 RAWI_SHOT=out.png [RAWI_SHOT_JS=…]  # screenshot the app and quit
 pnpm rawi serve | connect | translate | transcribe | assemble | webhook   # see `pnpm rawi`
 RAWI_APPS_ROOT=<dir>                # tests: where local apps (Voxarium, VoiceStudio) are looked for on macOS
-pnpm --filter @rawi/crowd dev | typecheck | build | db:migrate:local   # crowd page (apps/crowd)
 ```
 
 ## Rules
