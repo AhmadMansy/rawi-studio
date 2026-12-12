@@ -75,7 +75,9 @@ export async function processAudio(input: string, output: string, o: ProcessOpti
       'areverse',
     );
   }
-  if (o.loudnessLufs !== undefined) filters.push(`loudnorm=I=${o.loudnessLufs}:TP=-1.5:LRA=11`);
+  // Resample before loudnorm: after the silence trim (areverse), loudnorm on some 44.1 kHz takes never
+  // finishes (seen with ffmpeg-static 5.3.0); at 48 kHz it does.
+  if (o.loudnessLufs !== undefined) filters.push('aresample=48000', `loudnorm=I=${o.loudnessLufs}:TP=-1.5:LRA=11`);
   const args = ['-y', '-loglevel', 'error', '-i', input];
   if (filters.length) args.push('-af', filters.join(','));
   if (o.mono) args.push('-ac', '1');
@@ -90,7 +92,8 @@ export async function processAudio(input: string, output: string, o: ProcessOpti
   args.push(...codec[o.format]);
   if (o.format !== 'wav' && o.bitrateKbps) args.push('-b:a', `${o.bitrateKbps}k`);
   args.push(output);
-  await run(ffmpegPath(), args, { windowsHide: true });
+  // A stuck ffmpeg must not stall an export or a crowd publish forever: a take is seconds of audio.
+  await run(ffmpegPath(), args, { windowsHide: true, timeout: 120_000, killSignal: 'SIGKILL' });
 }
 
 /** Plain conversion; ffmpeg picks the codec from the output extension (flac, wav, …). */
