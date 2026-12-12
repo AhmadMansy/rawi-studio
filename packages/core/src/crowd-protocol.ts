@@ -1,5 +1,6 @@
 /*
- * Rawi Crowd protocol: what Rawi Studio sends to a crowd page (apps/crowd) and what it reads back.
+ * Rawi Crowd protocol: what Rawi Studio sends to a crowd page (the sanabel-contribute repo keeps a
+ * copy of this file: change both together) and what it reads back.
  * Shared by both sides; keep it free of Node and Cloudflare imports.
  *
  * Publisher API (Authorization: Bearer <publish token>), all under <server>/api/v1:
