@@ -46,6 +46,7 @@ const APP_FILES = ['out/**', 'package.json'];
 const config: Configuration = {
   appId: 'io.github.ahmadmansy.rawistudio',
   productName: 'Rawi Studio',
+  copyright: 'Copyright © Ahmed A. Mansy and Rawi Studio contributors. Licensed under AGPL-3.0-or-later.',
   // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder macros, not a JS template
   artifactName: 'rawi-studio-${version}-${os}-${arch}.${ext}',
   directories: { output: 'release', buildResources: 'build' },
@@ -54,7 +55,11 @@ const config: Configuration = {
   // Native modules and the ffmpeg binary must live outside the asar archive to be loaded / executed.
   asarUnpack: ['**/*.node', '**/node_modules/ffmpeg-static/**', '**/node_modules/onnxruntime-node/bin/**'],
   // Local models: the Python sidecar script and its requirements, run by an outside Python (core/sidecar.ts).
-  extraResources: [{ from: '../../packages/sidecar', to: 'sidecar', filter: ['*.py', '*.txt'] }],
+  // The AGPL text ships with every build. The app icon is build/icon.png (buildResources).
+  extraResources: [
+    { from: '../../packages/sidecar', to: 'sidecar', filter: ['*.py', '*.txt'] },
+    { from: '../../LICENSE', to: 'LICENSE.txt' },
+  ],
   // updaterCacheDirName: where downloads wait (~/Library/Caches/<name>); the default comes from @rawi/desktop.
   publish: { provider: 'github', owner, repo, releaseType: 'draft', updaterCacheDirName: 'rawi-studio-updater' },
 

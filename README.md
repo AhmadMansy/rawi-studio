@@ -1,13 +1,43 @@
+<div align="center">
+
+<img src="docs/assets/banner.jpg" alt="Rawi Studio: AI voices for apps, games and audiobooks" width="100%" />
+
+<br /><br />
+
+<img src="docs/assets/icon.png" alt="" width="88" height="88" />
+
 # Rawi Studio · راوي ستوديو
+
+**AI voices for apps, games and audiobooks.** · **أصوات بالذكاء الاصطناعي للتطبيقات والألعاب والكتب.**
+
+![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
+![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555)
+![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
+![React](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
+![Providers](https://img.shields.io/badge/voice%20providers-15-8B5CF6)
+![MCP](https://img.shields.io/badge/MCP-ready-F59E0B)
+
+[What it does](#what-it-does) · [Screenshots](#screenshots) · [Providers](#providers) · [Run](#run) ·
+[Connect AI tools](#connect-ai-tools-mcp-the-api-and-webhooks) · [License](#license-and-contributing)
+
+<br />
+
+<img src="docs/screenshots/script.png" alt="A game script in Rawi Studio: keys, characters and the status of every line" width="900" />
+
+</div>
 
 A desktop studio for the voice-over in apps and games. Paste or import your scripts, pick a
 provider and a voice per character, fix Arabic pronunciation, keep every take, and export
 the clips straight into a web app, a mobile app, Unity or Godot. Claude (or any MCP client)
 can drive all of it.
 
+<div dir="rtl">
+
 استوديو على سطح المكتب للتعليق الصوتي في التطبيقات والألعاب. استورد نصوصك، واختر المزوّد
 والصوت لكل شخصية، واضبط نطق العربية، واحتفظ بكل تسجيل، ثم صدّر الملفات مباشرة إلى تطبيق ويب
 أو جوال أو إلى Unity وGodot. ويستطيع Claude (أو أي عميل MCP) تشغيل كل ذلك.
+
+</div>
 
 Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar.md) · Recipes (web, Unity, Godot, OpenAI clients, CI, webhooks, agents): [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)
 
@@ -46,6 +76,27 @@ Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar
   webhooks for n8n, Zapier, Make or your own server.
 - **MCP server, CLI, API and app** share one engine and one local database. Generation requested by
   agents or the API has per-call and per-day limits, and any project can be hidden from them.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/home.png" alt="Home screen with quick starts, getting-started steps and recent projects" /><br /><sub><b>Home</b>: start a project, import a script, dub a video or narrate a book.</sub></td>
+    <td width="50%"><img src="docs/screenshots/tashkeel.png" alt="Tashkeel tab with engine choice, Quran spans and lines word by word" /><br /><sub><b>Tashkeel</b>: diacritize Arabic word by word; Quran is never auto-diacritized.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/library.png" alt="Voice library with saved voices and a provider's voices" /><br /><sub><b>Voice library</b>: audition, star and save voices from any provider.</sub></td>
+    <td><img src="docs/screenshots/voicelab.png" alt="Voice lab: design a voice, clone a voice, sound effects and music" /><br /><sub><b>Voice lab</b>: design or clone a voice, make sound effects and music.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/export.png" alt="Export tab with presets for web, mobile, Unity and Godot" /><br /><sub><b>Export</b>: presets for web, mobile, Unity and Godot, with loudness and a manifest.</sub></td>
+    <td><img src="docs/screenshots/connect.png" alt="Connect page with one-click MCP setup and the local API" /><br /><sub><b>Connect</b>: one-click MCP for 20 AI tools, a local API and webhooks.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings.png" alt="Settings with theme, language and provider keys" /><br /><sub><b>Settings</b>: several keys per provider with automatic failover.</sub></td>
+    <td><img src="docs/screenshots/home-ar-light.png" alt="The home screen in Arabic with the light theme" /><br /><sub>Arabic first: a right-to-left interface, in light and dark.</sub></td>
+  </tr>
+</table>
 
 ## Providers
 
@@ -167,3 +218,17 @@ QA screenshots: `RAWI_SHOT=out.png` (and optionally `RAWI_SHOT_JS=…`) captures
 Releases: push a `v*` tag; CI builds installers for Windows, macOS and Linux, signs them when the signing
 secrets are set, and attaches them to a draft GitHub release. The app updates itself from those releases
 (Settings → Updates). See [docs/RELEASING.md](docs/RELEASING.md).
+
+## License and contributing
+
+Rawi Studio is free software under the **GNU Affero General Public License v3.0 or later**
+(see [`LICENSE`](LICENSE)). Copyright © Ahmed A. Mansy and Rawi Studio contributors.
+
+Voice providers, models and voices keep their own terms: you accept each provider's terms when you add
+its key, and each local model's license is shown before it is downloaded.
+
+Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first: you will be asked to sign a
+[CLA](CLA.md) once, which keeps the project open source and lets the maintainer license it in additional
+ways later (for example a commercial license). You keep the copyright in what you contribute. Please
+follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately (see
+[`SECURITY.md`](SECURITY.md)).

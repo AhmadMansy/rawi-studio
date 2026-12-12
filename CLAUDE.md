@@ -124,3 +124,8 @@ RAWI_APPS_ROOT=<dir>                # tests: where local apps (Voxarium, VoiceSt
   (`lib/base.ts` for the base path).
 - UI: logical CSS properties only (RTL), every string in both languages. Exception: the waveform
   timeline in ReviewTab uses physical left/width, because time runs left to right in every language.
+- License: AGPL-3.0-or-later (`LICENSE`), with a CLA (`CLA.md`, `CCLA.md`, bot in `.github/workflows/cla.yml`) so the
+  maintainer can also license the code commercially. Keep `license` in every package.json; do not add code under a
+  licence that cannot go into an AGPL project.
+- Branding: the app icon is `apps/desktop/build/icon.png` (1024 px, electron-builder makes every platform's format
+  from it), the sidebar logo `src/renderer/src/assets/logo.png`, README art in `docs/assets` and `docs/screenshots`.

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import logoUrl from './assets/logo.png';
 
 /*
  * One stroke icon set for the whole app: 24×24 grid, 1.75 stroke, round joins, currentColor.
@@ -206,17 +207,5 @@ export function Icon({ name, size = 16, className = '' }: { name: IconName; size
 
 /** The Rawi mark: a speech wave inside a rounded tile. */
 export function Logo({ size = 28 }: { size?: number }) {
-  return (
-    <svg className="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <rect width="32" height="32" rx="9" fill="var(--accent)" />
-      <path
-        d="M9 13v6M13 9.5v13M17 12v8M21 14.5v3"
-        stroke="var(--accent-ink)"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <circle cx="24.5" cy="10" r="1.8" fill="var(--accent-ink)" />
-    </svg>
-  );
+  return <img className="logo" src={logoUrl} width={size} height={size} alt="" draggable={false} />;
 }
