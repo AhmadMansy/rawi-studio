@@ -65,6 +65,7 @@ revision counter and refreshes when Claude or the CLI changes a project.
 | **UI**  | Redesign: launchpad home with getting-started checklist, command palette (⌘K), shortcuts, light/dark/system theme, SVG icon set, grouped project tabs, Voice lab, Connect and Studio pages                                                                                                                                                                                                                                                                             | **Done**                                                                                                                                                                        |
 | **M4c** | Word splicing between takes; local models in a Python sidecar (Chatterbox Multilingual with Arabic and cloning, Kokoro); signed installers (Developer ID + notarization, Authenticode or Azure Trusted Signing, only when secrets are set) and auto-update from GitHub releases                                                                                                                                                                                        | **Done** (splicing checked with real audio in the app; sidecar checked with its test engine, the real models not run here; signing, notarization and a full update not yet run) |
 | **M5**  | Intel/universal macOS builds, a first signed and notarized release, an end-to-end update test, SILMA TTS as a second Arabic local engine, cloud tashkeel (M1c)                                                                                                                                                                                                                                                                                                         | **In progress**: Intel build in the release workflow (merged `latest-mac.yml`); update tested locally up to Squirrel.Mac refusing the ad-hoc signature; SILMA engine added but not yet run; M1c done. Waiting on signing accounts for the first signed release |
+| **M6**  | Studio link and local audio: `api.json` discovery file; per-client limits (local engines exempt from character caps); sound effects, music, video-to-audio, speech-to-text and alignment from **Voxarium** (its M4) through the Voxarium provider; mouth-shape (viseme) timings and cue export for lip sync and video timelines; the Python sidecar retired in favour of Voxarium. Partner: the Mashhad video studio, which drives Rawi over MCP (see "Studio link") | **Planned** (2026-12-17) |
 
 ## Quran rule
 
@@ -262,3 +263,48 @@ records what was checked and when.
 - **ElevenLabs**: `eleven_v4` (flagship), `eleven_v4_turbo`, `eleven_v3`, `eleven_multilingual_v2`,
   `eleven_flash_v2_5` support Arabic. We call `/with-timestamps` to get character timings and turn
   them into word timings. Models and voices are listed live from the API.
+
+## Studio link (M6, planned 2026-12-17)
+
+Mashhad is a separate desktop app (Tauri + Rust) that turns an idea into a finished animated video. It does images,
+video, editing and rendering itself and leaves **all audio to Rawi**: it is Rawi's MCP client, and Rawi reaches
+Voxarium for every local model. Mashhad never calls Voxarium directly. Rawi stays a separate process (Electron/Node
+next to a Rust app, independent updates); both are AGPL-3.0 with a CLA held by the same maintainer, so code can move
+between them if that ever helps.
+
+```
+Mashhad ──MCP / REST──► Rawi (cast, tashkeel, takes, QA, mix, cloud providers)
+                          └──HTTP──► Voxarium (local voices, sound effects, music, speech-to-text, alignment)
+```
+
+1. **Discovery.** Write `<data>/api.json` (`%APPDATA%\RawiStudio\api.json` on Windows) the way Voxarium does:
+   `{app, version, enabled, url, port, token, pid, mcp, launch:{command,args}, updatedAt}`, readable by the current
+   user only, rewritten with `enabled:false` on exit. Starting the API stays a user choice (`api.enabled`), but
+   Connect gets a "Let local apps find Rawi" switch that turns both on.
+2. **Per-client limits.** Remote calls carry a client id (MCP `clientInfo.name`, or an `X-Rawi-Client` header).
+   Settings keep limits per client (default = today's `mcp.*` / `api.*`). Lines voiced by a **local** provider
+   (`needsKey: false`, `Provider.local`) cost nothing and skip the character caps; the project switch and the
+   generation lock still apply. `guardRemote` gets the plan's providers to decide this.
+3. **Local sound from Voxarium.** `providers/voxarium.ts` reads each model's `task` from `/v1/models` (Voxarium M4)
+   and adds the capabilities it finds: `soundEffects` (`/v1/audio/sfx`), `music` (`/v1/audio/music`), and a new
+   optional `videoToAudio(key, {video, prompt, durationMs})` for foley from a clip. Sound lines can then be made
+   offline. ElevenLabs stays the cloud choice.
+4. **Local speech-to-text and alignment.** A `voxarium` `SttEngine` (OpenAI-shaped `/v1/audio/transcriptions` with
+   word timestamps) makes QA and dub transcription work offline. A new `align(audio, text, language)` step
+   (`/v1/audio/align`, CTC forced alignment) gives exact word timings for takes from providers without them: better
+   than a transcript, because the text is known.
+5. **Mouth shapes.** `export` gets `visemes: true`: each take's manifest entry carries a mouth-shape track
+   (Preston Blair set `A B C D E F G H X`, the set Rhubarb Lip Sync uses) built from word timings and letters
+   (Arabic from the tashkeel text, English from a pronouncing dictionary), so a 2D rig can lip-sync without video
+   AI. A pure function in core with unit tests.
+6. **Cues for video timelines.** `export` also writes `cues.json` (key, section, character, kind, startMs, endMs,
+   take duration, file) so Mashhad can place every line, effect and music bed on its own timeline. Studio line ids
+   are used as Rawi line keys, so `import_script` stays idempotent across re-imports.
+7. **One local engine.** The Python sidecar (`packages/sidecar`, Chatterbox + Kokoro + SILMA) is retired once
+   Voxarium ships the same engines (it already has Chatterbox, Kokoro and SILMA): one release with a notice, then
+   removal. `RAWI_SIDECAR_URL` keeps working for people who run their own server.
+8. **Studio webhooks.** Mashhad registers a webhook (`generation.completed`, `export.completed`, `qa.completed`) on
+   its own local API, so long voice jobs need no polling.
+
+Checks: unit tests for limits per client, viseme building and cue export; mocked-fetch tests for the new Voxarium
+calls; one end-to-end run with a real Voxarium once its M4 lands.
