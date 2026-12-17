@@ -223,6 +223,53 @@ route('GET', '/v1/audio/voices', () => ({
 }));
 route('GET', '/v1/library', () => core.listPresets());
 
+// Voice lab (same rules as the MCP voice_lab tool): design is paid, cloning needs the speaker's consent.
+route('GET', '/v1/voicelab/providers', () => core.voiceLabProviders());
+route('POST', '/v1/voicelab/design', async ({ req }) => {
+  const b = await json(req);
+  const previews = await core.designVoice(
+    String(b.provider ?? ''),
+    {
+      description: String(b.description ?? ''),
+      text: typeof b.text === 'string' ? b.text : undefined,
+      language: typeof b.language === 'string' ? b.language : undefined,
+    },
+    'api',
+  );
+  return previews.map(({ previewId, mime, durationMs }) => ({ previewId, mime, durationMs }));
+});
+route('GET', '/v1/voicelab/previews/:id/audio', ({ params, res }) => {
+  const p = core.designPreviewFile(decodeURIComponent(params[0] as string));
+  sendFile(res, p.file, p.mime);
+  return undefined;
+});
+route('POST', '/v1/voicelab/save', async ({ req }) => {
+  const b = await json(req);
+  if (!b.previewId || !b.name) throw new HttpError(400, 'Give previewId and name.');
+  return core.saveDesignedVoice(String(b.provider ?? ''), {
+    previewId: String(b.previewId),
+    name: String(b.name),
+    description: String(b.description ?? ''),
+  });
+});
+route('POST', '/v1/voicelab/clone', async ({ req }) => {
+  const b = await json(req);
+  if (b.consent !== true) throw new HttpError(400, "Cloning needs the speaker's consent (consent: true).");
+  return core.cloneVoice(
+    String(b.provider ?? ''),
+    {
+      name: String(b.name ?? ''),
+      description: typeof b.description === 'string' ? b.description : undefined,
+      files: Array.isArray(b.files) ? b.files.map(String) : [],
+      language: typeof b.language === 'string' ? b.language : undefined,
+      transcript: typeof b.transcript === 'string' ? b.transcript : undefined,
+      consent: true,
+      consentBy: typeof b.consentBy === 'string' ? b.consentBy : undefined,
+    },
+    'api',
+  );
+});
+
 route('GET', '/v1/projects', () => core.listProjects().filter((p) => p.mcpEnabled));
 route('POST', '/v1/projects', async ({ req }) => {
   const b = await json(req);

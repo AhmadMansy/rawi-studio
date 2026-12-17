@@ -79,6 +79,19 @@ export async function designVoice(
   });
 }
 
+/** The audio file of a design candidate kept by designVoice (for the local API). */
+export function designPreviewFile(previewId: string): { file: string; mime: string } {
+  const base = path.join(takesDir('_previews'), `design-${previewId.replace(/[^\w-]/g, '_')}`);
+  try {
+    const meta = JSON.parse(fs.readFileSync(`${base}.json`, 'utf8')) as { mime: string; ext: string };
+    const file = `${base}.${meta.ext}`;
+    if (fs.existsSync(file)) return { file, mime: meta.mime };
+  } catch {
+    // falls through
+  }
+  throw new Error(`No design preview ${previewId}.`);
+}
+
 /** Preview audio and provider state kept by designVoice, for providers whose design call is stateless. */
 function keptPreview(
   providerId: string,

@@ -32,6 +32,31 @@ core.registerProvider({
   },
 });
 
+let cloned = 0;
+core.registerProvider({
+  id: 'fakelab',
+  label: 'Fake lab',
+  capabilities: ['tts', 'voices', 'voiceDesign', 'voiceClone'],
+  defaultModel: 'lm',
+  defaultVoice: 'x',
+  needsKey: false,
+  listModels: async () => [{ id: 'lm', label: 'lm' }],
+  listVoices: async () => [],
+  async synthesize(_k, req) {
+    return { audio: tone(0.2), mime: 'audio/wav', ext: 'wav', model: req.model, chars: req.text.length };
+  },
+  async designVoice() {
+    return [{ previewId: 'cand-1', audio: tone(0.2), mime: 'audio/wav', ext: 'wav', durationMs: 200 }];
+  },
+  async saveDesignedVoice(_k, input) {
+    return { id: `designed-${input.previewId}`, name: input.name };
+  },
+  async cloneVoice(_k, req) {
+    cloned++;
+    return { id: 'cloned-1', name: req.name };
+  },
+});
+
 describe('local HTTP API', () => {
   let base = '';
   let token = '';
@@ -165,6 +190,48 @@ describe('local HTTP API', () => {
     expect(bad.status).toBe(400);
     const voices = await (await call('/v1/audio/voices')).json();
     expect(voices.voices[0].id).toBe('Narrator');
+  });
+
+  it('runs the voice lab, and clones only with consent', async () => {
+    const provs = await (await call('/v1/voicelab/providers')).json();
+    expect(provs.find((p: { id: string }) => p.id === 'fakelab')).toMatchObject({ design: true, clone: true });
+    const d = await call('/v1/voicelab/design', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'fakelab', description: 'a warm old storyteller, slow and kind' }),
+    });
+    expect(d.status).toBe(200);
+    const [c] = await d.json();
+    expect(c.previewId).toBe('cand-1');
+    expect(c.file).toBeUndefined();
+    const audio = await call(`/v1/voicelab/previews/${c.previewId}/audio`);
+    expect(audio.status).toBe(200);
+    expect(audio.headers.get('content-type')).toBe('audio/wav');
+    const kept = await call('/v1/voicelab/save', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'fakelab', previewId: 'cand-1', name: 'Grandpa', description: 'warm' }),
+    });
+    expect((await kept.json()).id).toBe('designed-cand-1');
+    const sample = path.join(tmp, 'me.wav');
+    fs.writeFileSync(sample, tone(0.5));
+    const no = await call('/v1/voicelab/clone', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'fakelab', name: 'Me', files: [sample] }),
+    });
+    expect(no.status).toBe(400);
+    expect(cloned).toBe(0);
+    const yes = await call('/v1/voicelab/clone', {
+      method: 'POST',
+      body: JSON.stringify({
+        provider: 'fakelab',
+        name: 'Me',
+        files: [sample],
+        consent: true,
+        consentBy: 'the speaker',
+      }),
+    });
+    expect(yes.status).toBe(200);
+    expect(cloned).toBe(1);
+    expect(core.listPresets().some((p) => p.name === 'Me')).toBe(true);
   });
 
   it('speaks MCP over Streamable HTTP', async () => {

@@ -106,6 +106,28 @@ export function openApi(server: string): Obj {
       '/v1/models': { get: { summary: 'Models of providers with keys (OpenAI-style list)', responses: ok() } },
       '/v1/audio/voices': { get: { summary: 'Voice-library names usable as voice', responses: ok() } },
       '/v1/library': { get: { summary: 'Saved voices with their full voicing', responses: ok() } },
+      '/v1/voicelab/providers': {
+        get: { summary: 'Providers that can design or clone voices, or make sound effects and music', responses: ok() },
+      },
+      '/v1/voicelab/design': {
+        post: { summary: 'Candidate voices from a description (paid): previewId, mime, durationMs', responses: ok() },
+      },
+      '/v1/voicelab/previews/{id}/audio': {
+        get: {
+          summary: 'Audio of a design candidate',
+          parameters: [idParam],
+          responses: { 200: { description: 'Audio', content: { 'audio/*': {} } }, default: { description: 'Error' } },
+        },
+      },
+      '/v1/voicelab/save': {
+        post: { summary: 'Keep a design candidate as a voice (added to the library)', responses: ok() },
+      },
+      '/v1/voicelab/clone': {
+        post: {
+          summary: 'A voice from recordings (file paths on this computer); needs consent: true from the speaker',
+          responses: ok(),
+        },
+      },
       '/v1/providers': { get: { summary: 'Providers, capabilities, whether a key is set', responses: ok() } },
       '/v1/providers/{id}/voices': {
         get: {
