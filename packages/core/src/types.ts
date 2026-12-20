@@ -87,6 +87,8 @@ export const EXPORT_PRESETS: Record<ExportPresetId, Partial<ExportProfile>> = {
 };
 
 export interface ProjectSettings {
+  /** Sidebar group (folder) name; empty or missing = ungrouped. */
+  group?: string;
   voicing: Voicing;
   cast: Record<string, Partial<Voicing>>;
   export: ExportProfile;

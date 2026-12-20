@@ -196,6 +196,8 @@ export interface ProjectPatch {
   export?: Partial<ExportProfile>;
   sfx?: Partial<Voicing> | null;
   music?: Partial<Voicing> | null;
+  /** Group name; '' or null removes the project from its group. */
+  group?: string | null;
   assemble?: Partial<NonNullable<ProjectSettings['assemble']>> | null;
 }
 
@@ -207,6 +209,11 @@ export function updateProject(idOrName: string, patch: ProjectPatch): Project {
     cast: patch.cast ?? p.settings.cast,
     export: { ...p.settings.export, ...(patch.export ?? {}) },
   };
+  if (patch.group !== undefined) {
+    const g = patch.group?.trim();
+    if (g) settings.group = g;
+    else delete settings.group;
+  }
   // null clears; an object merges into what is there.
   for (const k of ['sfx', 'music', 'assemble'] as const) {
     const v = patch[k];

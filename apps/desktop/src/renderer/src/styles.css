@@ -875,6 +875,23 @@ progress::-webkit-progress-value {
   font-size: var(--fs-xs);
   font-weight: 600;
 }
+.nav-list .nav-group > button {
+  padding-block: 6px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+.nav-group .chev {
+  display: inline-block;
+  transition: transform 0.15s;
+}
+.nav-group .chev.shut {
+  transform: rotate(-90deg);
+}
+[dir="rtl"] .nav-group .chev.shut {
+  transform: rotate(90deg);
+}
+
 :lang(en) .nav-head {
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -1263,6 +1280,11 @@ button.meta-chip:hover:not(:disabled) {
   border-color: var(--line);
   box-shadow: none;
   gap: 0.35rem;
+}
+.char-chips {
+  margin-block-start: 0.4rem;
+  max-block-size: 7rem;
+  overflow-y: auto;
 }
 .chip .chip-n {
   color: var(--muted);

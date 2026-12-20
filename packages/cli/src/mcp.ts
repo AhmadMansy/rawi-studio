@@ -188,6 +188,7 @@ export function createMcpServer(): McpServer {
         lines: p.lineCount,
         approved: p.approvedCount,
         mcpEnabled: p.mcpEnabled,
+        group: p.settings.group ?? null,
         voicing: p.settings.voicing,
         cast: p.settings.cast,
         export: p.settings.export,
@@ -218,10 +219,11 @@ export function createMcpServer(): McpServer {
     'update_project',
     {
       description:
-        'Change the default voice, the cast (character → voice) or the export profile of a project. Changing the voice does not regenerate anything by itself.',
+        'Rename a project, move it into a group, or change its default voice, the cast (character → voice) or the export profile. Changing the voice does not regenerate anything by itself.',
       inputSchema: {
         project: projectArg,
-        name: z.string().optional(),
+        name: z.string().optional().describe('New name'),
+        group: z.string().optional().describe('Group (folder) shown in the app sidebar; "" removes it from its group'),
         voicing: voicingShape.optional(),
         cast: z.record(z.string(), voicingShape).optional().describe('Replaces the whole cast'),
         export: z.object(exportShape).optional(),

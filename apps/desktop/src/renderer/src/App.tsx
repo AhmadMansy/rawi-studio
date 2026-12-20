@@ -1,4 +1,12 @@
-import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { api, type Line, type Project, type ProjectSummary, type Take } from './api.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import { ConnectView } from './ConnectView.tsx';
@@ -92,6 +100,19 @@ function Shell({ theme, setTheme }: { theme: ThemeChoice; setTheme: (t: ThemeCho
   const { t, lang, setLang } = useI18n();
   const toast = useToast();
   const [projects, reloadProjects] = useLoad(() => api.listProjects(), []);
+  const [collapsed, setCollapsed] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('rawi.collapsedGroups') ?? '[]');
+    } catch {
+      return [];
+    }
+  });
+  const toggleGroup = (g: string) =>
+    setCollapsed((c) => {
+      const next = c.includes(g) ? c.filter((x) => x !== g) : [...c, g];
+      localStorage.setItem('rawi.collapsedGroups', JSON.stringify(next));
+      return next;
+    });
   const [view, setView] = useState<View>({ kind: 'home' });
   const [tab, setTab] = useState<ProjectTabId>('script');
   const [creating, setCreating] = useState<{ thenTab?: ProjectTabId } | null>(null);
@@ -234,27 +255,44 @@ function Shell({ theme, setTheme }: { theme: ThemeChoice; setTheme: (t: ThemeCho
               </button>
             </div>
             <ul className="nav-list projects">
-              {projects?.map((p) => (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    className={isOn('project', p.id) ? 'on' : ''}
-                    aria-current={isOn('project', p.id) ? 'page' : undefined}
-                    onClick={() => go({ kind: 'project', id: p.id })}
-                    title={`${p.name} · ${p.approvedCount}/${p.lineCount}`}
-                  >
-                    <span className="proj-avatar" aria-hidden>
-                      {initial(p.name)}
-                    </span>
-                    <span className="grow ellipsis">{p.name}</span>
-                    <span className="proj-count">
-                      <Ring value={p.approvedCount} max={p.lineCount} size={14} />
-                      <bdi>
-                        {p.approvedCount}/{p.lineCount}
-                      </bdi>
-                    </span>
-                  </button>
-                </li>
+              {groupProjects(projects ?? []).map(([g, list]) => (
+                <Fragment key={g || '\u0000'}>
+                  {g && (
+                    <li className="nav-group">
+                      <button type="button" aria-expanded={!collapsed.includes(g)} onClick={() => toggleGroup(g)}>
+                        <span className={`chev${collapsed.includes(g) ? ' shut' : ''}`} aria-hidden>
+                          ▾
+                        </span>
+                        <span className="grow ellipsis">{g}</span>
+                        <span className="proj-count">
+                          <bdi>{list.length}</bdi>
+                        </span>
+                      </button>
+                    </li>
+                  )}
+                  {(g && collapsed.includes(g) ? list.filter((p) => isOn('project', p.id)) : list).map((p) => (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        className={isOn('project', p.id) ? 'on' : ''}
+                        aria-current={isOn('project', p.id) ? 'page' : undefined}
+                        onClick={() => go({ kind: 'project', id: p.id })}
+                        title={`${p.name} · ${p.approvedCount}/${p.lineCount}`}
+                      >
+                        <span className="proj-avatar" aria-hidden>
+                          {initial(p.name)}
+                        </span>
+                        <span className="grow ellipsis">{p.name}</span>
+                        <span className="proj-count">
+                          <Ring value={p.approvedCount} max={p.lineCount} size={14} />
+                          <bdi>
+                            {p.approvedCount}/{p.lineCount}
+                          </bdi>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </Fragment>
               ))}
             </ul>
             {projects && !projects.length && (
@@ -669,4 +707,14 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
       </div>
     </div>
   );
+}
+
+/** Ungrouped projects first, then each group (A–Z); order inside a group is kept (most recent first). */
+function groupProjects(list: ProjectSummary[]): [string, ProjectSummary[]][] {
+  const map = new Map<string, ProjectSummary[]>();
+  for (const p of list) {
+    const g = p.settings.group?.trim() ?? '';
+    map.set(g, [...(map.get(g) ?? []), p]);
+  }
+  return [...map].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
 }

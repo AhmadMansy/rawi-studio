@@ -365,6 +365,12 @@ export function ScriptTab({ project, lines, takes, reload }: Props) {
           project={project}
           line={openLine}
           takes={takesByLine.get(openLine.id) ?? []}
+          characters={[
+            ...new Set([
+              ...lines.map((l) => l.character).filter((c): c is string => Boolean(c)),
+              ...Object.keys(project.settings.cast),
+            ]),
+          ].sort((a, b) => a.localeCompare(b))}
           onClose={() => setOpen(null)}
           onGenerate={() => setPlan({ keys: [openLine.key] })}
           reload={reload}
@@ -467,6 +473,7 @@ function LineEditor({
   project,
   line,
   takes,
+  characters,
   onClose,
   onGenerate,
   reload,
@@ -474,6 +481,7 @@ function LineEditor({
   project: Project;
   line: Line;
   takes: Take[];
+  characters: string[];
   onClose: () => void;
   onGenerate: () => void;
   reload: () => void;
@@ -590,10 +598,25 @@ function LineEditor({
             onChange={(e) => setDraft({ ...draft, character: e.target.value })}
           />
           <datalist id="characters">
-            {Object.keys(project.settings.cast).map((c) => (
+            {characters.map((c) => (
               <option key={c} value={c} />
             ))}
           </datalist>
+          {characters.length > 0 && (
+            <div className="chips char-chips">
+              {characters.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`chip${draft.character === c ? ' on' : ''}`}
+                  aria-pressed={draft.character === c}
+                  onClick={() => setDraft({ ...draft, character: draft.character === c ? '' : c })}
+                >
+                  <bdi>{c}</bdi>
+                </button>
+              ))}
+            </div>
+          )}
         </Field>
         <Field label={t('style')}>
           <input value={draft.style} onChange={(e) => setDraft({ ...draft, style: e.target.value })} />

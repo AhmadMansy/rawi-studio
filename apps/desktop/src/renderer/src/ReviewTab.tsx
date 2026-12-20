@@ -19,6 +19,8 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
   const [model, setModel] = useState('');
   const [job, setJob] = useState<{ id: string; done: number; total: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [auto, setAuto] = useState(false);
+  const [approving, setApproving] = useState(false);
   const engine = engines?.find((e) => e.id === engineId);
 
   useEffect(() => {
@@ -65,6 +67,19 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
     },
     [queue, idx],
   );
+  const clean = (queue ?? []).filter((x) => x.checked && !x.flags.length && x.status !== 'approved');
+  const approveClean = async () => {
+    if (!confirm(t('approveCleanConfirm', { n: clean.length }))) return;
+    setApproving(true);
+    try {
+      for (const x of clean) await api.approveTake(x.take.id);
+      toast(t('approveCleanDone', { n: clean.length }));
+    } catch (e) {
+      toast(cleanError(e), 'error');
+    }
+    setApproving(false);
+    refresh();
+  };
   const heardSeconds = (queue ?? []).reduce((a, x) => a + (x.take.durationMs ?? 0) / 1000, 0);
 
   return (
@@ -101,7 +116,14 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
           </Field>
         </div>
         <div className="row wrap">
+          <label className="check" title={t('autoListenHint')}>
+            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
+            {t('autoListen')}
+          </label>
           <span className="grow" />
+          <button type="button" disabled={!clean.length || approving || Boolean(job)} onClick={approveClean}>
+            {t('approveClean', { n: clean.length })}
+          </button>
           {job ? (
             <progress value={job.done} max={job.total || 1} />
           ) : (
@@ -155,6 +177,8 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
               project={project}
               onMove={move}
               onChanged={refresh}
+              auto={auto}
+              last={idx === queue.length - 1}
               position={`${idx + 1} / ${queue.length}`}
             />
           )}
@@ -170,11 +194,15 @@ function ReviewItem({
   onMove,
   onChanged,
   position,
+  auto,
+  last,
 }: {
   item: Item;
   project: Project;
   onMove: (d: number) => void;
   onChanged: () => void;
+  auto: boolean;
+  last: boolean;
   position: string;
 }) {
   const { t } = useI18n();
@@ -248,7 +276,13 @@ function ReviewItem({
           <span dir="auto">{heard.text || '—'}</span>
         </p>
       )}
-      <Waveform ref={player} takeId={item.take.id} timings={item.take.timings} />
+      <Waveform
+        ref={player}
+        takeId={item.take.id}
+        timings={item.take.timings}
+        autoPlay={auto}
+        onEnded={auto && !last ? () => setTimeout(() => onMove(1), 600) : undefined}
+      />
       {item.take.qa?.timingsFrom && (
         <p className="small muted">{t('timingsFrom', { from: item.take.qa.timingsFrom })}</p>
       )}
@@ -320,9 +354,13 @@ function Waveform({
   takeId,
   timings,
   ref,
+  autoPlay,
+  onEnded,
 }: {
   takeId: string;
   timings: WordTiming[] | null;
+  autoPlay?: boolean;
+  onEnded?: () => void;
   ref: RefObject<{ toggle: () => void } | null>;
 }) {
   const { t } = useI18n();
@@ -332,6 +370,15 @@ function Waveform({
   const [playing, setPlaying] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const dur = (wave?.durationMs ?? 0) / 1000;
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: play once per take, not when the toggle flips
+  useEffect(() => {
+    const done = () => endedRef.current?.();
+    audio.addEventListener('ended', done);
+    if (autoPlay) audio.play().catch(() => {});
+    return () => audio.removeEventListener('ended', done);
+  }, [audio]);
 
   useEffect(() => {
     let raf = 0;

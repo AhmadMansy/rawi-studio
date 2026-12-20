@@ -209,6 +209,7 @@ export function ProjectTab({
   const [name, setName] = useState(project.name);
   const [language, setLanguage] = useState(project.language);
   const [mcp, setMcp] = useState(project.mcpEnabled);
+  const [group, setGroup] = useState(project.settings.group ?? '');
   return (
     <div className="tab-body">
       <section className="card">
@@ -218,6 +219,9 @@ export function ProjectTab({
           </Field>
           <Field label={t('projectLanguage')}>
             <input dir="ltr" value={language} onChange={(e) => setLanguage(e.target.value)} />
+          </Field>
+          <Field label={t('projectGroup')}>
+            <input value={group} placeholder={t('projectGroupHint')} onChange={(e) => setGroup(e.target.value)} />
           </Field>
         </div>
         <label className="check">
@@ -230,7 +234,7 @@ export function ProjectTab({
             className="primary"
             onClick={async () => {
               try {
-                await api.updateProject(project.id, { name, language, mcpEnabled: mcp });
+                await api.updateProject(project.id, { name, language, mcpEnabled: mcp, group });
                 toast(t('saved'));
                 onSaved();
               } catch (e) {
