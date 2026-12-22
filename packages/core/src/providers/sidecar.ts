@@ -12,7 +12,7 @@ import {
   sidecarTarget,
   startSidecar,
 } from '../sidecar.ts';
-import { failure, hasArabic } from './http.ts';
+import { deadline, failure, hasArabic } from './http.ts';
 import type { LocalApp, LocalAppStatus } from './local-app.ts';
 import { type AudioInput, type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
@@ -82,7 +82,7 @@ async function call(p: string, init: RequestInit = {}, timeoutMs = 30_000): Prom
     res = await fetch(`${t.url}${p}`, {
       ...init,
       headers: { ...authHeader(t), ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: deadline(timeoutMs, init.signal ?? undefined),
     });
   } catch (e) {
     // Status 0: transient, so the engine retries (and the next call starts the server again).
@@ -181,6 +181,7 @@ export const sidecar: Provider = {
       '/synthesize',
       {
         method: 'POST',
+        signal: req.signal,
         body: JSON.stringify({
           text: req.text,
           engine,

@@ -1,4 +1,4 @@
-import { failure, getJson, TIMEOUT_MS } from './http.ts';
+import { deadline, failure, getJson, TIMEOUT_MS } from './http.ts';
 import { type ModelInfo, type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /*
@@ -90,7 +90,7 @@ export const deepgram: Provider = {
       method: 'POST',
       headers: headers(key),
       body: JSON.stringify({ text: req.text }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline(TIMEOUT_MS, req.signal),
     });
     if (!res.ok) throw await failure('Deepgram', res);
     const chars = Number(res.headers.get('dg-char-count'));

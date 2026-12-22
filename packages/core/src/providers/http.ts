@@ -5,6 +5,10 @@ import { ProviderError } from './types.ts';
 export const TIMEOUT_MS = 180_000;
 export const HOUR = 3_600_000;
 
+/** Abort signal for a request: after `ms`, or as soon as the caller stops the job. */
+export const deadline = (ms: number, signal?: AbortSignal): AbortSignal =>
+  signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms);
+
 export const hasArabic = (s: string) => /[؀-ۿݐ-ݿࢠ-ࣿ]/.test(s);
 
 /** Retry-After header (seconds or HTTP date) in milliseconds. */

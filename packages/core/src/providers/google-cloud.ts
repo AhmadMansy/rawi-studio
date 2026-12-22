@@ -1,4 +1,4 @@
-import { googleFailure, TIMEOUT_MS } from './http.ts';
+import { deadline, googleFailure, TIMEOUT_MS } from './http.ts';
 import type { Provider, SynthResult, VoiceInfo } from './types.ts';
 
 /* Google Cloud Text-to-Speech (a different service from Gemini). Checked 2026-12-06:
@@ -9,12 +9,12 @@ const BASE = 'https://texttospeech.googleapis.com/v1';
 
 const langOf = (voice: string) => voice.split('-').slice(0, 2).join('-');
 
-async function call(key: string, path: string, body?: unknown): Promise<unknown> {
+async function call(key: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
   const res = await fetch(`${BASE}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: deadline(TIMEOUT_MS, signal),
   });
   if (!res.ok) throw await googleFailure('Google Cloud TTS', res);
   return res.json();
@@ -71,11 +71,16 @@ export const googleCloud: Provider = {
     if (!req.voice) throw new Error('Choose a Google Cloud voice first.');
     const audioConfig: Record<string, unknown> = { audioEncoding: 'LINEAR16' };
     if (req.settings?.speed) audioConfig.speakingRate = Math.min(2, Math.max(0.25, req.settings.speed));
-    const r = (await call(key, '/text:synthesize', {
-      input: { text: req.text },
-      voice: { languageCode: req.settings?.languageCode || langOf(req.voice), name: req.voice },
-      audioConfig,
-    })) as { audioContent?: string };
+    const r = (await call(
+      key,
+      '/text:synthesize',
+      {
+        input: { text: req.text },
+        voice: { languageCode: req.settings?.languageCode || langOf(req.voice), name: req.voice },
+        audioConfig,
+      },
+      req.signal,
+    )) as { audioContent?: string };
     if (!r.audioContent) throw new Error('Google Cloud TTS returned no audio');
     return {
       audio: Buffer.from(r.audioContent, 'base64'), // LINEAR16 comes with a WAV header

@@ -23,6 +23,8 @@ export interface Progress {
   done: number;
   total: number;
   last: { key: string; error?: string; cached?: boolean };
+  /** The job was stopped before it finished: no more progress will come. */
+  ended?: boolean;
 }
 
 /** Typed proxy over the main-process API: api.listProjects() → ipc 'rawi' 'listProjects'. */

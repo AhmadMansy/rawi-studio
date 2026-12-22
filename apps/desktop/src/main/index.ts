@@ -259,6 +259,7 @@ const api = {
       return r.results;
     } finally {
       running.delete(jobId);
+      if (ac.signal.aborted) toWindow('rawi:progress', { jobId, done: 0, total: 0, last: { key: '' }, ended: true });
     }
   },
   cancel: (jobId: string) => running.get(jobId)?.abort(),

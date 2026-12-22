@@ -147,4 +147,43 @@ describe('engine', () => {
       results: [{ error: expect.stringMatching(/No API key/) }],
     });
   });
+
+  it('stops at once: during a request that hangs and while waiting for a rate limit', async () => {
+    let mode: 'hang' | 'quota' = 'hang';
+    let called = () => {};
+    let seen: AbortSignal | undefined;
+    core.registerProvider({
+      id: 'slow',
+      label: 'Slow',
+      capabilities: ['tts'],
+      defaultModel: 'm1',
+      defaultVoice: 'v',
+      listModels: async () => [],
+      listVoices: async () => [],
+      synthesize(_key, req) {
+        seen = req.signal;
+        setTimeout(called, 20);
+        if (mode === 'hang') return new Promise(() => {}); // ignores the signal
+        return Promise.reject(new core.ProviderError('429', 429, true, { retryAfterMs: 60_000 }));
+      },
+    });
+    core.addKey('slow', 's1');
+    const q = core.createProject({ name: 'Stop' }).id;
+    core.updateProject(q, { voicing: { provider: 'slow', model: 'm1', voice: 'v' } });
+    core.upsertLines(q, [
+      { key: 'a', text: 'واحد' },
+      { key: 'b', text: 'اثنان' },
+    ]);
+    const before = core.getLines(q).map((l) => l.status);
+    for (mode of ['hang', 'quota'] as const) {
+      const ac = new AbortController();
+      called = () => ac.abort();
+      const r = await core.generate(q, { signal: ac.signal });
+      expect(r.results).toEqual([]);
+      expect(seen?.aborted).toBe(true);
+      expect(core.getLines(q).map((l) => l.status)).toEqual(before);
+      // Stopping a request says nothing about the key; only the real 429 rests it.
+      expect(core.keyStatus('slow')[0]?.resting.length).toBe(mode === 'hang' ? 0 : 1);
+    }
+  });
 });

@@ -1,4 +1,4 @@
-import { audioBlob, missingPermission } from './http.ts';
+import { audioBlob, deadline, missingPermission } from './http.ts';
 import type {
   DesignedVoice,
   ModelInfo,
@@ -37,7 +37,7 @@ async function request(path: string, key: string, init: RequestInit = {}): Promi
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: { 'xi-api-key': key, ...(json ? { 'Content-Type': 'application/json' } : {}), ...(init.headers ?? {}) },
-    signal: AbortSignal.timeout(path.startsWith('/v1/music') ? 600_000 : 180_000),
+    signal: deadline(path.startsWith('/v1/music') ? 600_000 : 180_000, init.signal ?? undefined),
   });
   if (res.ok) return res;
   const text = await res.text();
@@ -229,7 +229,7 @@ export const elevenlabs: Provider = {
     const json = (await call(
       `/v1/text-to-speech/${encodeURIComponent(req.voice)}/with-timestamps?output_format=mp3_44100_128`,
       key,
-      { method: 'POST', body: JSON.stringify(body) },
+      { method: 'POST', body: JSON.stringify(body), signal: req.signal },
     )) as {
       audio_base64: string;
       alignment?: {
@@ -336,7 +336,11 @@ export const elevenlabs: Provider = {
     if (req.durationSeconds) body.duration_seconds = clamp(req.durationSeconds, 0.5, 30);
     if (req.promptInfluence !== undefined) body.prompt_influence = clamp(req.promptInfluence, 0, 1);
     if (req.loop) body.loop = true;
-    const res = await request(`/v1/sound-generation?${MP3}`, key, { method: 'POST', body: JSON.stringify(body) });
+    const res = await request(`/v1/sound-generation?${MP3}`, key, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: req.signal,
+    });
     return audioFrom(res, model, req.prompt.length);
   },
 
@@ -345,7 +349,11 @@ export const elevenlabs: Provider = {
     const body: Record<string, unknown> = { prompt: req.prompt, model_id: model };
     if (req.durationSeconds) body.music_length_ms = Math.round(clamp(req.durationSeconds, 3, 600) * 1000);
     if (req.instrumental) body.force_instrumental = true;
-    const res = await request(`/v1/music?${MP3}`, key, { method: 'POST', body: JSON.stringify(body) });
+    const res = await request(`/v1/music?${MP3}`, key, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: req.signal,
+    });
     return audioFrom(res, model, req.prompt.length);
   },
 };

@@ -1,4 +1,4 @@
-import { failure, getJson, HOUR, TIMEOUT_MS } from './http.ts';
+import { deadline, failure, getJson, HOUR, TIMEOUT_MS } from './http.ts';
 import type { ModelInfo, Provider, SynthResult, VoiceInfo } from './types.ts';
 
 /* OpenAI Speech API. Checked 2026-12-06: POST /v1/audio/speech; all four models are
@@ -75,7 +75,7 @@ export const openai: Provider = {
       method: 'POST',
       headers: headers(key),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline(TIMEOUT_MS, req.signal),
     });
     if (!res.ok)
       throw await failure('OpenAI', res, (status, text) =>

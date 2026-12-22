@@ -85,7 +85,8 @@ RAWI_APPS_ROOT=<dir>                # tests: where local apps (Voxarium, VoiceSt
 - Adding a provider: implement `Provider` in `packages/core/src/providers/<id>.ts` (set `envVar`,
   `keyUrl`, `keyFormat` for multi-part keys, `needsKey: false` for local engines, `emotions` if it
   has named styles) and register it in `providers/index.ts`. Use the helpers in `providers/http.ts`
-  (`failure`, `googleFailure`, `splitKey`) so errors map to auth / quota / retry-after. Verify model
+  (`failure`, `googleFailure`, `splitKey`) so errors map to auth / quota / retry-after, and `deadline(ms, req.signal)`
+  as the fetch signal so Stop ends the request. Verify model
   IDs and request shapes against the provider's current docs and note the date in the file header;
   do not pin from memory. Add a mocked-fetch test in `packages/core/test/providers.test.ts`.
 - Local engines (separate apps such as Voxarium) set `Provider.local` (`providers/local-app.ts`):

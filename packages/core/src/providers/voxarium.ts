@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { errorMessage, failure } from './http.ts';
+import { deadline, errorMessage, failure } from './http.ts';
 import { githubInstaller, type LocalApp, type LocalAppStatus, launchDetached, processAlive } from './local-app.ts';
 import { type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
@@ -136,7 +136,7 @@ export function voxariumTarget(): { url: string; token: string } {
   );
 }
 
-async function call(p: string, body?: unknown, timeoutMs = 30_000): Promise<unknown> {
+async function call(p: string, body?: unknown, timeoutMs = 30_000, signal?: AbortSignal): Promise<unknown> {
   const t = voxariumTarget();
   let res: Response;
   try {
@@ -144,7 +144,7 @@ async function call(p: string, body?: unknown, timeoutMs = 30_000): Promise<unkn
       method: body ? 'POST' : 'GET',
       headers: { Authorization: `Bearer ${t.token}`, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: deadline(timeoutMs, signal),
     });
   } catch {
     throw new ProviderError(`Cannot reach Voxarium at ${t.url}. Is it running?`, 400);
@@ -226,6 +226,7 @@ export const voxarium: Provider = {
         play: false,
       },
       900_000, // big local models can take minutes
+      req.signal,
     )) as { audio_base64?: string; model?: string };
     if (!r.audio_base64) throw new ProviderError('Voxarium returned no audio', 0);
     return {

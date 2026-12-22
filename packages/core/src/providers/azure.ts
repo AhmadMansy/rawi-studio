@@ -1,4 +1,4 @@
-import { failure, getJson, splitKey, TIMEOUT_MS, xmlEscape } from './http.ts';
+import { deadline, failure, getJson, splitKey, TIMEOUT_MS, xmlEscape } from './http.ts';
 import type { Phoneme, Provider, SynthResult, VoiceInfo } from './types.ts';
 
 /* Azure AI Speech over REST. Checked 2026-12-06. The key is stored as "region:key"
@@ -128,7 +128,7 @@ export const azure: Provider = {
         speed: req.settings?.speed,
         phonemes: req.phonemes,
       }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline(TIMEOUT_MS, req.signal),
     });
     if (!res.ok)
       throw await failure('Azure Speech', res, (status) =>

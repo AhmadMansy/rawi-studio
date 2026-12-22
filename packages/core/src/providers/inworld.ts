@@ -1,4 +1,4 @@
-import { failure, getJson, HOUR, TIMEOUT_MS } from './http.ts';
+import { deadline, failure, getJson, HOUR, TIMEOUT_MS } from './http.ts';
 import { type Provider, ProviderError, type SynthResult, type VoiceInfo, type WordTiming } from './types.ts';
 
 /*
@@ -105,7 +105,7 @@ export const inworld: Provider = {
       method: 'POST',
       headers: headers(key),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline(TIMEOUT_MS, req.signal),
     });
     if (!res.ok) throw await failure('Inworld', res, classify);
     const r = (await res.json()) as {

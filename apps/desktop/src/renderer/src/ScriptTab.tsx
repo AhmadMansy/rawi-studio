@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Line, type LineStatus, type Project, type Take, takeUrl, type Voicing } from './api.ts';
 import { Icon, type IconName } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
@@ -750,9 +750,16 @@ function GenerateDialog({
   useEffect(() => {
     if (!jobId) return;
     return window.rawi.onProgress((p) => {
-      if (p.jobId === jobId) setJob((j) => (j ? { ...j, done: p.done, total: p.total } : j));
+      if (p.jobId === jobId && !p.ended) setJob((j) => (j ? { ...j, done: p.done, total: p.total } : j));
     });
   }, [jobId]);
+
+  const stopped = useRef(false);
+  const stop = () => {
+    if (!jobId || stopped.current) return;
+    stopped.current = true;
+    api.cancel(jobId).catch((e) => toast(cleanError(e), 'error'));
+  };
 
   const run = async () => {
     const id = crypto.randomUUID();
@@ -761,8 +768,11 @@ function GenerateDialog({
       const results = await api.generate(id, project.id, { ...plan, force });
       const failed = results.filter((r) => r.error);
       toast(
-        t('doneSummary', { ok: results.length - failed.length, failed: failed.length }),
-        failed.length ? 'error' : 'ok',
+        t(stopped.current ? 'stoppedSummary' : 'doneSummary', {
+          ok: results.length - failed.length,
+          failed: failed.length,
+        }),
+        failed.length ? 'error' : stopped.current ? 'info' : 'ok',
       );
       if (failed[0]?.error) toast(`${failed[0].key}: ${failed[0].error}`, 'error');
     } catch (e) {
@@ -774,7 +784,7 @@ function GenerateDialog({
   };
 
   return (
-    <Modal title={t('estimateTitle')} icon="wand" onClose={() => !job && onClose()}>
+    <Modal title={t('estimateTitle')} icon="wand" onClose={job ? stop : onClose}>
       {error && <p className="warn">{error}</p>}
       {!est && !error && <p>{t('loading')}</p>}
       {est && !job && (
@@ -810,7 +820,7 @@ function GenerateDialog({
           <p>{t('progress', { done: job.done, total: job.total })}</p>
           <progress max={Math.max(job.total, 1)} value={job.done} />
           <div className="row end">
-            <button type="button" className="danger" onClick={() => api.cancel(job.id)}>
+            <button type="button" className="danger" onClick={stop}>
               {t('stop')}
             </button>
           </div>

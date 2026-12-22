@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { durationMs, extOf, processAudio } from './audio.ts';
 import { openDb } from './db.ts';
 import { type FieldMapping, type ImportFormat, parseScript, type ScriptLine } from './importers.ts';
@@ -823,7 +824,19 @@ export interface GenerateOptions extends SelectOptions {
 
 /* Remember which model of a fallback chain last worked, so we skip exhausted ones. */
 const lastModelThatWorked = new Map<string, string>();
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number, signal?: AbortSignal) => delay(ms, undefined, { signal });
+
+/** Settle as soon as the job is stopped, even if the provider call ignores its signal. */
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type Failure = { kind: 'auth' | 'scope' | 'quota' | 'transient' | 'request'; restMs: number };
@@ -843,8 +856,15 @@ export function classifyFailure(e: unknown): Failure {
  * Try every model of the chain; for each model try every key of the provider in order.
  * A key that is out of quota rests for that model; an invalid key rests for all models.
  * A request error (bad text, bad voice) is the same for every key, so it stops at once.
+ * Aborting `signal` ends the current request and any wait, and never rests a key.
  */
-async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes, kind: LineKind = 'speech') {
+async function synthWithFallback(
+  v: Voicing,
+  text: string,
+  phonemes?: Phonemes,
+  kind: LineKind = 'speech',
+  signal?: AbortSignal,
+) {
   const prov = provider(v.provider);
   if (kind !== 'speech') {
     const fn = kind === 'sfx' ? prov.soundEffect : prov.music;
@@ -870,27 +890,31 @@ async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes, 
         for (let attempt = 0; ; attempt++) {
           try {
             const s = v.settings ?? {};
-            const r =
+            const call =
               kind === 'speech'
-                ? await prov.synthesize(k.value, {
+                ? prov.synthesize(k.value, {
                     text,
                     model,
                     voice: v.voice,
                     style: v.style || undefined,
                     settings: v.settings,
                     ...(phonemes?.length ? { phonemes } : {}),
+                    signal,
                   })
-                : await (kind === 'sfx' ? prov.soundEffect : prov.music)?.call(prov, k.value, {
+                : (kind === 'sfx' ? prov.soundEffect : prov.music)?.call(prov, k.value, {
                     prompt: text,
                     model: model || undefined,
                     durationSeconds: s.durationSeconds,
                     loop: s.loop,
                     promptInfluence: s.promptInfluence,
+                    signal,
                   });
+            const r = call && (await untilAborted(call, signal));
             if (!r) throw new Error('No audio returned.');
             lastModelThatWorked.set(`${v.provider}:${v.model}`, model);
             return { ...r, keyId: k.id };
           } catch (e) {
+            if (signal?.aborted) throw e;
             lastErr = e;
             const f = classifyFailure(e);
             if (f.kind === 'request') {
@@ -899,7 +923,7 @@ async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes, 
               throw e;
             }
             if (f.kind === 'transient' && attempt < 2) {
-              await sleep(3000 * (attempt + 1));
+              await sleep(3000 * (attempt + 1), signal);
               continue;
             }
             const until = now() + f.restMs;
@@ -912,7 +936,7 @@ async function synthWithFallback(v: Voicing, text: string, phonemes?: Phonemes, 
     }
     // Everything is resting. Short rate limits are worth waiting for; long ones are not.
     if (!(soonest - now() <= 90_000)) break;
-    await sleep(Math.max(1000, soonest - now() + 500));
+    await sleep(Math.max(1000, soonest - now() + 500), signal);
   }
   if (lastErr) throw lastErr;
   const next = Math.min(...keys.flatMap((k) => models.map((m) => restingUntil(prov.id, k.id, m) || Infinity)));
@@ -1002,9 +1026,13 @@ export async function generate(
       if (opts.signal?.aborted) break;
       let r: GenerateResult;
       try {
-        r = it.cachedTakeId ? { key: it.key, takeId: it.cachedTakeId, cached: true } : await generateOne(p, it, source);
+        r = it.cachedTakeId
+          ? { key: it.key, takeId: it.cachedTakeId, cached: true }
+          : await generateOne(p, it, source, opts.signal);
         if (opts.autoApprove && r.takeId) approveTake(r.takeId);
       } catch (e) {
+        // Stopped by the user: the line did not fail, it stays as it was.
+        if (opts.signal?.aborted) break;
         db().prepare("UPDATE lines SET status = 'failed', updated_at = ? WHERE id = ?").run(now(), it.lineId);
         r = { key: it.key, error: e instanceof Error ? e.message : String(e) };
       }
@@ -1047,8 +1075,8 @@ export function guardRemote(p: Project, source: Source, chars: number): void {
     throw new Error(`The daily ${label} limit (${perDay} characters) would be exceeded. Raise it in Settings.`);
 }
 
-async function generateOne(p: Project, it: PlanItem, source: Source): Promise<GenerateResult> {
-  const r = await synthWithFallback(it.voicing, it.text, it.phonemes, it.kind);
+async function generateOne(p: Project, it: PlanItem, source: Source, signal?: AbortSignal): Promise<GenerateResult> {
+  const r = await synthWithFallback(it.voicing, it.text, it.phonemes, it.kind, signal);
   const id = uid();
   const file = path.join(takesDir(p.id), `${id}.${r.ext}`);
   fs.writeFileSync(file, r.audio);

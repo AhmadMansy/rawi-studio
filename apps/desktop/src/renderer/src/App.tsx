@@ -431,7 +431,9 @@ function JobsIndicator() {
   const [jobs, setJobs] = useState<Record<string, { done: number; total: number; at: number }>>({});
   useEffect(() => {
     const off = window.rawi.onProgress((p) =>
-      setJobs((j) => ({ ...j, [p.jobId]: { done: p.done, total: p.total, at: Date.now() } })),
+      setJobs(({ [p.jobId]: _, ...rest }) =>
+        p.ended ? rest : { ...rest, [p.jobId]: { done: p.done, total: p.total, at: Date.now() } },
+      ),
     );
     const sweep = setInterval(() => {
       const now = Date.now();

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { audioBlob, failure, getJson, hasArabic, TIMEOUT_MS } from './http.ts';
+import { audioBlob, deadline, failure, getJson, hasArabic, TIMEOUT_MS } from './http.ts';
 import { type DesignedVoice, type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /* Fish Audio. Checked 2026-12-06: POST /v1/tts (JSON body, model in a header),
@@ -94,7 +94,7 @@ export const fish: Provider = {
       method: 'POST',
       headers: { ...headers(key), model: req.model },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline(TIMEOUT_MS, req.signal),
     });
     if (!res.ok) throw await failure('Fish Audio', res);
     return {

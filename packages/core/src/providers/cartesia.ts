@@ -1,4 +1,4 @@
-import { audioBlob, failure, getJson, hasArabic, TIMEOUT_MS } from './http.ts';
+import { audioBlob, deadline, failure, getJson, hasArabic, TIMEOUT_MS } from './http.ts';
 import { type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /* Cartesia Sonic. Checked 2026-12-06: POST /tts/bytes, GET /voices, Bearer key and
@@ -97,7 +97,7 @@ export const cartesia: Provider = {
       method: 'POST',
       headers: headers(key),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline(TIMEOUT_MS, req.signal),
     });
     if (!res.ok) throw await failure('Cartesia', res);
     return {

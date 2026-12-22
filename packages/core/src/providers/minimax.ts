@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { audioBlob, HOUR, hasArabic, sniffAudio, TIMEOUT_MS } from './http.ts';
+import { audioBlob, deadline, HOUR, hasArabic, sniffAudio, TIMEOUT_MS } from './http.ts';
 import { type DesignedVoice, type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /* MiniMax speech (international). Checked 2026-12-06: POST /v1/t2a_v2 and /v1/get_voice,
@@ -32,13 +32,13 @@ export function minimaxError(code: number, msg = ''): ProviderError {
   return new ProviderError(text, 400);
 }
 
-async function call(key: string, path: string, body: unknown): Promise<unknown> {
+async function call(key: string, path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
   const text = await checked(
     await fetch(`${BASE}${path}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: typeof body === 'string' ? body : JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline(TIMEOUT_MS, signal),
     }),
   );
   return JSON.parse(text);
@@ -150,15 +150,20 @@ export const minimax: Provider = {
     const voice: Record<string, unknown> = { voice_id: req.voice };
     if (s.speed) voice.speed = Math.min(2, Math.max(0.5, s.speed));
     if (s.emotion) voice.emotion = s.emotion;
-    const r = (await call(key, '/t2a_v2', {
-      model: req.model,
-      text: req.text,
-      stream: false,
-      voice_setting: voice,
-      audio_setting: { sample_rate: 32000, bitrate: 128000, format: 'mp3', channel: 1 },
-      language_boost: hasArabic(req.text) ? 'Arabic' : 'auto',
-      output_format: 'hex',
-    })) as { data?: { audio?: string } | null; extra_info?: { usage_characters?: number } };
+    const r = (await call(
+      key,
+      '/t2a_v2',
+      {
+        model: req.model,
+        text: req.text,
+        stream: false,
+        voice_setting: voice,
+        audio_setting: { sample_rate: 32000, bitrate: 128000, format: 'mp3', channel: 1 },
+        language_boost: hasArabic(req.text) ? 'Arabic' : 'auto',
+        output_format: 'hex',
+      },
+      req.signal,
+    )) as { data?: { audio?: string } | null; extra_info?: { usage_characters?: number } };
     if (!r.data?.audio) throw new ProviderError('MiniMax returned no audio', 0);
     return {
       audio: Buffer.from(r.data.audio, 'hex'),

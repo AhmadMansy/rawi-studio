@@ -1,4 +1,4 @@
-import { failure, sniffAudio, TIMEOUT_MS } from './http.ts';
+import { deadline, failure, sniffAudio, TIMEOUT_MS } from './http.ts';
 import {
   type ModelInfo,
   type Provider,
@@ -57,7 +57,7 @@ const authHeaders = (ep: Endpoint, json = false): Record<string, string> => ({
 /** fetch, with "cannot reach the server" as a clear error that is not about the key. */
 export async function reach(label: string, url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    return await fetch(url, { ...init, signal: deadline(timeoutMs, init.signal ?? undefined) });
   } catch (e) {
     const why = e instanceof Error && e.name === 'TimeoutError' ? 'it did not answer in time' : 'is it running?';
     throw new ProviderError(`Cannot reach ${label} at ${new URL(url).origin} (${why})`, 503);
@@ -133,7 +133,7 @@ export async function speech(
   const res = await reach(
     label,
     `${ep.base}/audio/speech`,
-    { method: 'POST', headers: authHeaders(ep, true), body: JSON.stringify(body) },
+    { method: 'POST', headers: authHeaders(ep, true), body: JSON.stringify(body), signal: req.signal },
     opts.timeoutMs ?? TIMEOUT_MS,
   );
   if (!res.ok) throw await serverFailure(label, res);

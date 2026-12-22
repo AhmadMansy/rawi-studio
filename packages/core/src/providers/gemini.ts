@@ -1,5 +1,5 @@
 import { pcmToWav } from '../audio.ts';
-import { googleFailure } from './http.ts';
+import { deadline, googleFailure } from './http.ts';
 import { type ModelInfo, type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /*
@@ -57,12 +57,12 @@ const shapeFor = new Map<string, Shape>();
 const preferred = (model: string): Shape =>
   shapeFor.get(model) ?? (/^gemini-3\.8/.test(model) ? 'interactions' : 'generateContent');
 
-async function post(url: string, key: string, body: unknown): Promise<unknown> {
+async function post(url: string, key: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(180_000),
+    signal: deadline(180_000, signal),
   });
   if (res.ok) return res.json();
   throw await googleFailure('Gemini', res);
@@ -123,31 +123,41 @@ export const gemini: Provider = {
         let json: unknown;
         if (shape === 'generateContent') {
           const prompt = req.style ? `${req.style.replace(/[:\s]+$/, '')}:\n${req.text}` : req.text;
-          json = await post(`${BASE}/models/${req.model}:generateContent`, key, {
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: req.voice } } },
-            },
-          });
-        } else {
-          json = await post(`${BASE}/interactions`, key, {
-            model: req.model,
-            input: [
-              {
-                type: 'user_input',
-                content: [
-                  {
-                    type: 'text',
-                    text: req.text,
-                    ...(req.style ? { annotations: [{ type: 'speech_metadata', style: req.style }] } : {}),
-                  },
-                ],
+          json = await post(
+            `${BASE}/models/${req.model}:generateContent`,
+            key,
+            {
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: req.voice } } },
               },
-            ],
-            response_format: { type: 'audio' },
-            generation_config: { speech_config: [{ voice: req.voice }] },
-          });
+            },
+            req.signal,
+          );
+        } else {
+          json = await post(
+            `${BASE}/interactions`,
+            key,
+            {
+              model: req.model,
+              input: [
+                {
+                  type: 'user_input',
+                  content: [
+                    {
+                      type: 'text',
+                      text: req.text,
+                      ...(req.style ? { annotations: [{ type: 'speech_metadata', style: req.style }] } : {}),
+                    },
+                  ],
+                },
+              ],
+              response_format: { type: 'audio' },
+              generation_config: { speech_config: [{ voice: req.voice }] },
+            },
+            req.signal,
+          );
         }
         const audio = findAudio(json);
         if (!audio) throw new ProviderError('Gemini returned no audio', 0);

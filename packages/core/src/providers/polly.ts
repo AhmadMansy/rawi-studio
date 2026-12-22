@@ -1,5 +1,5 @@
 import { signV4 } from './aws.ts';
-import { failure, splitKey, TIMEOUT_MS, xmlEscape } from './http.ts';
+import { deadline, failure, splitKey, TIMEOUT_MS, xmlEscape } from './http.ts';
 import type { Provider, SynthResult, VoiceInfo } from './types.ts';
 
 /* Amazon Polly. Checked 2026-12-06: POST /v1/speech, GET /v1/voices, SigV4 signing.
@@ -16,7 +16,13 @@ const parse = (key: string) => {
   return { region, accessKeyId, secretAccessKey };
 };
 
-async function call(key: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+async function call(
+  key: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
   const k = parse(key);
   const url = `https://polly.${k.region}.amazonaws.com${path}`;
   const payload = body ? JSON.stringify(body) : '';
@@ -34,7 +40,7 @@ async function call(key: string, method: 'GET' | 'POST', path: string, body?: un
     method,
     headers,
     body: body ? payload : undefined,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: deadline(TIMEOUT_MS, signal),
   });
   if (!res.ok)
     throw await failure('Amazon Polly', res, (status, text) => {
@@ -125,7 +131,7 @@ export const polly: Provider = {
       VoiceId: req.voice,
     };
     if (req.settings?.languageCode) body.LanguageCode = req.settings.languageCode;
-    const res = await call(key, 'POST', '/v1/speech', body);
+    const res = await call(key, 'POST', '/v1/speech', body, req.signal);
     return {
       audio: Buffer.from(await res.arrayBuffer()),
       mime: 'audio/mpeg',

@@ -127,6 +127,8 @@ export interface SoundRequest {
   promptInfluence?: number;
   /** Music: no vocals. */
   instrumental?: boolean;
+  /** Aborted when the user stops the job: pass it to the request (`deadline` in http.ts). */
+  signal?: AbortSignal;
 }
 
 export interface SynthRequest {
@@ -138,6 +140,8 @@ export interface SynthRequest {
   settings?: VoiceSettings;
   /** Words to say exactly as written in IPA. Only for providers with the 'phonemes' capability. */
   phonemes?: Phoneme[];
+  /** Aborted when the user stops the job: pass it to the request (`deadline` in http.ts). */
+  signal?: AbortSignal;
 }
 
 export interface Phoneme {
