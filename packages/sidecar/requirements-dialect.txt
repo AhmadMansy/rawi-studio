@@ -1,0 +1,6 @@
+# Arabic dialect check: HuBERT classifier, Apache-2.0 weights. Checked 2026-12-25 (huggingface.co).
+# Same versions as requirements-chatterbox.txt, so the engines share the one environment.
+torch==2.6.0
+transformers==5.2.0
+numpy>=1.24,<=1.26.4
+safetensors==0.5.3

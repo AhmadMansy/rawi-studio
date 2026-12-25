@@ -10,6 +10,7 @@ export type View =
   | { kind: 'library' }
   | { kind: 'voicelab' }
   | { kind: 'connect' }
+  | { kind: 'usage' }
   | { kind: 'settings' };
 
 export type ProjectTabId =
@@ -22,16 +23,17 @@ export type ProjectTabId =
   | 'review'
   | 'crowd'
   | 'export'
-  | 'project';
+  | 'project'
+  | 'history';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
-/** Project tabs in four steps of the work: write, voice, check, ship. Order = Cmd/Ctrl+1…9, 0. */
+/** Project tabs in four steps of the work: write, voice, check, ship. Order = Cmd/Ctrl+1…9, 0; later ones have no digit. */
 export const TAB_GROUPS: { id: 'write' | 'voice' | 'check' | 'ship'; label: Key; tabs: ProjectTabId[] }[] = [
   { id: 'write', label: 'groupWrite', tabs: ['script', 'import', 'tashkeel', 'lexicon'] },
   { id: 'voice', label: 'groupVoice', tabs: ['voice', 'studio'] },
   { id: 'check', label: 'groupCheck', tabs: ['review', 'crowd'] },
-  { id: 'ship', label: 'groupShip', tabs: ['export', 'project'] },
+  { id: 'ship', label: 'groupShip', tabs: ['export', 'project', 'history'] },
 ];
 
 export const TAB_ORDER: ProjectTabId[] = TAB_GROUPS.flatMap((g) => g.tabs);
@@ -47,12 +49,13 @@ export const TAB_META: Record<ProjectTabId, { label: Key; icon: IconName }> = {
   crowd: { label: 'tabCrowd', icon: 'crowd' },
   export: { label: 'tabExport', icon: 'export' },
   project: { label: 'tabProject', icon: 'folder' },
+  history: { label: 'tabHistory', icon: 'history' },
 };
 
-/** Shortcut digit for a tab: 1…9, then 0. */
+/** Shortcut digit for a tab: 1…9, then 0, then none. */
 export const tabDigit = (tab: ProjectTabId) => {
   const i = TAB_ORDER.indexOf(tab);
-  return i < 9 ? String(i + 1) : '0';
+  return i < 9 ? String(i + 1) : i === 9 ? '0' : '';
 };
 
 export interface Nav {
@@ -61,6 +64,8 @@ export interface Nav {
   go: (view: View, tab?: ProjectTabId) => void;
   setTab: (tab: ProjectTabId) => void;
   /** Opens the new-project dialog; the new project opens on `thenTab`. */
+  /** Opens a .rawi project file as a new project. */
+  openProjectFile: () => void;
   newProject: (thenTab?: ProjectTabId) => void;
   /** Asks which project to open on `tab` (or creates one when there is none). */
   pickProject: (tab: ProjectTabId) => void;
@@ -75,6 +80,7 @@ export const NavCtx = createContext<Nav>({
   tab: 'script',
   go: () => {},
   setTab: () => {},
+  openProjectFile: () => {},
   newProject: () => {},
   pickProject: () => {},
   openPalette: () => {},

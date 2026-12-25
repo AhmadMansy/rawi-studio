@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { NeedsModels, useAudioModels } from './AudioModels.tsx';
 import { api, type Line, type Project } from './api.ts';
-import { useI18n } from './i18n.ts';
+import { type Key, useI18n } from './i18n.ts';
 import './studio.css';
 import { cleanError, Field, Segmented, useLoad, useToast } from './ui.tsx';
 
@@ -147,23 +148,49 @@ function Translate({ project }: { project: Project }) {
 function Dub({ project, reload }: { project: Project; reload: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
-  const [engines] = useLoad(() => api.sttEngines(), []);
+  const [engines, reloadEngines] = useLoad(() => api.sttEngines(), []);
   const [engine, setEngine] = useState('elevenlabs');
   const [file, setFile] = useState<string | null>(null);
   const [pause, setPause] = useState(700);
+  const [speakers, setSpeakers] = useState(false);
+  const [count, setCount] = useState(0);
+  const [removeVoices, setRemoveVoices] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [jobId] = useState(() => `dub-${Math.random().toString(36).slice(2)}`);
+  const [step, setStep] = useState<{ key: string; done: number } | null>(null);
+  const { ready, reload: reloadModels } = useAudioModels();
+  const e = engines?.find((x) => x.id === engine);
+  const need = [...(speakers ? ['speaker', 'diarize'] : []), ...(removeVoices ? ['separate'] : [])];
+  const missing = need.some((id) => !ready(id)) || Boolean(e?.local && !e.ready.length);
+
+  useEffect(() => {
+    if (engines?.some((x) => x.local && x.ready.length)) setEngine('local');
+  }, [engines]);
+  useEffect(
+    () =>
+      window.rawi.onProgress((p) => {
+        if (p.jobId === jobId) setStep({ key: p.last.key, done: p.done });
+      }),
+    [jobId],
+  );
 
   const run = async () => {
     if (!file) return;
     setBusy(true);
     try {
-      const r = await api.transcribeToLines(project.id, file, { engine, pauseMs: pause });
+      const r = await api.transcribeToLines(jobId, project.id, file, {
+        engine,
+        pauseMs: pause,
+        ...(speakers ? { speakers: count || true } : {}),
+        removeVoices,
+      });
       toast(t('dubDone', { n: r.lines, s: Math.round(r.seconds) }));
       reload();
     } catch (e) {
       toast(cleanError(e), 'error');
     } finally {
       setBusy(false);
+      setStep(null);
     }
   };
 
@@ -204,9 +231,47 @@ function Dub({ project, reload }: { project: Project; reload: () => void }) {
           />
         </Field>
       </div>
+      <div className="row wrap">
+        <label className="check">
+          <input type="checkbox" checked={speakers} onChange={(x) => setSpeakers(x.target.checked)} />
+          {t('dubSpeakers')}
+        </label>
+        {speakers && (
+          <select
+            className="narrow"
+            aria-label={t('dubSpeakerCount')}
+            value={count}
+            onChange={(x) => setCount(Number(x.target.value))}
+          >
+            <option value={0}>{t('dubSpeakerAuto')}</option>
+            {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={removeVoices} onChange={(x) => setRemoveVoices(x.target.checked)} />
+        {t('dubRemoveVoices')}
+      </label>
+      <NeedsModels
+        ids={[...need, ...(e?.local && !e.ready.length ? ['whisper-small'] : [])]}
+        why={t('needsModelFirst')}
+        onReady={() => {
+          reloadModels();
+          reloadEngines();
+        }}
+      />
+      {busy && step && (
+        <p className="small muted">
+          {t(`dubStep_${step.key}` as Key)} <bdi>{step.done}%</bdi>
+        </p>
+      )}
       <div className="row end">
-        <span className="small muted grow">{t('dubPaid')}</span>
-        <button type="button" className="primary" disabled={!file || busy} onClick={run}>
+        <span className="small muted grow">{t(e?.local ? 'dubFree' : 'dubPaid')}</span>
+        <button type="button" className="primary" disabled={!file || busy || missing} onClick={run}>
           {busy ? t('dubRunning') : t('dubRun')}
         </button>
       </div>

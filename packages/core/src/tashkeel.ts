@@ -581,6 +581,9 @@ export function setQuranSpan(lineId: string, span: { from: number; to: number; r
   return lineTashkeel(line.id);
 }
 
+/** The Quran passages marked in a line. */
+export const quranSpansOf = (lineId: string): QuranSpan[] => readDoc(getLine(lineId)).doc.quran;
+
 export function removeQuranSpan(lineId: string, from: number): LineTashkeel {
   const line = getLine(lineId);
   const { doc } = readDoc(line);

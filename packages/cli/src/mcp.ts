@@ -24,7 +24,8 @@ const wrap =
   <A>(fn: (a: A) => unknown | Promise<unknown>) =>
   async (a: A) => {
     try {
-      return ok(await fn(a));
+      // One tool call is one revision in the project's history.
+      return ok(await core.withHistory({ source: 'mcp', action: 'agent' }, async () => fn(a)));
     } catch (e) {
       return fail(e);
     }
@@ -95,6 +96,10 @@ const exportShape = {
   trimSilence: z.boolean().optional(),
   loudnessLufs: z.number().optional(),
   only: z.enum(['approved', 'latest']).optional(),
+  watermark: z
+    .boolean()
+    .optional()
+    .describe('Hide an inaudible number in every clip, to recognise copies later (local model "watermark")'),
   manifest: z.enum(['none', 'json', 'js-global']).optional(),
   manifestPath: z.string().optional(),
   manifestGlobal: z.string().optional(),
@@ -118,7 +123,7 @@ export function createMcpServer(): McpServer {
     { name: 'rawi-studio', version: '0.2.0' },
     {
       instructions:
-        'Rawi Studio makes voice-over, sound effects and music for apps, games, videos and audiobooks. Typical flow: list_projects or create_project → import_script (or transcribe_media for a video) → voice_library / list_voices to pick voices → estimate → generate → check_takes / review_queue → export (files for an app or engine) or assemble (one file: dub track or audiobook). Arabic: use quran_spans before tashkeel and never diacritize Quran yourself. Always estimate before large generations and report the cost; publish to crowd or clone voices only when the user asks.',
+        'Rawi Studio makes voice-over, sound effects and music for apps, games, videos and audiobooks. Typical flow: list_projects or create_project → import_script (or transcribe_media for a video) → voice_library / list_voices to pick voices → estimate → generate → check_takes / review_queue → export (files for an app or engine) or assemble (one file: dub track or audiobook). Arabic: use quran_spans before tashkeel and never diacritize Quran yourself. Always estimate before large generations and report the cost; lines with the same voice share a request where the provider limits or charges for requests. Every edit is versioned: make a history checkpoint before large edits, and use history to undo. publish to crowd or clone voices only when the user asks.',
     },
   );
 
@@ -559,13 +564,23 @@ export function createMcpServer(): McpServer {
     onlyMissing: z.boolean().optional().describe('Only lines that are draft or failed'),
     override: voicingShape.optional().describe('Voice for this run only'),
     force: z.boolean().optional().describe('Generate even when an identical take exists (costs again)'),
+    batch: z
+      .enum(['auto', 'on', 'off'])
+      .optional()
+      .describe(
+        'Several lines with the same voice in one request, cut into one take each. auto (default): where the provider limits or charges for requests',
+      ),
+    economy: z
+      .boolean()
+      .optional()
+      .describe('Cheaper, slower tier where there is one (Gemini 3.8 flex: half price, may take minutes)'),
   };
 
   server.registerTool(
     'estimate',
     {
       description:
-        'How many characters a generation would cost, per provider, after skipping lines that already have an identical take. Call this before generate for large batches.',
+        'How many characters and requests a generation would take and about how much it costs at list price (null: price not known), per provider, after skipping lines that already have an identical take. Call this before generate for large batches.',
       inputSchema: selectShape,
     },
     wrap(({ project, ...o }) => {
@@ -576,6 +591,9 @@ export function createMcpServer(): McpServer {
         cached: e.cached,
         chars: e.chars,
         byProvider: e.byProvider,
+        requests: e.requests,
+        costUsd: e.cost,
+        monthlyBudget: core.usageReport(1).month,
         mcpLimitPerCall: s['mcp.maxCharsPerCall'],
         mcpUsedToday: core.usageToday('mcp'),
         mcpLimitPerDay: s['mcp.maxCharsPerDay'],
@@ -591,12 +609,24 @@ export function createMcpServer(): McpServer {
     {
       description:
         'Generate speech for lines and save each result as a take. Identical requests reuse the existing take for free. Limited per call and per day; split big jobs.',
-      inputSchema: { ...selectShape, autoApprove: z.boolean().optional().describe('Approve each new take') },
+      inputSchema: {
+        ...selectShape,
+        variations: z
+          .number()
+          .int()
+          .min(1)
+          .max(8)
+          .optional()
+          .describe('Several different takes of each line at once, to pick from (each one costs)'),
+        autoApprove: z.boolean().optional().describe('Approve each new take'),
+      },
     },
     wrap(async ({ project, ...o }) => {
       const { results, estimate } = await core.generate(shared(project).id, { ...o, source: 'mcp' });
       return {
         chars: estimate.chars,
+        requests: estimate.requests,
+        estimatedCostUsd: estimate.cost,
         generated: results.filter((r) => r.takeId && !r.cached).length,
         reused: results.filter((r) => r.cached).length,
         failed: results.filter((r) => r.error).length,
@@ -664,12 +694,12 @@ export function createMcpServer(): McpServer {
     'check_takes',
     {
       description:
-        'QA for takes (the approved take of each line, else its newest; which=all for every take). Audio checks are free and local: empty, clipping, quiet, leading/trailing silence, long pauses, too fast/slow against the project. With stt, the take is also heard back and compared with the text it was made from (flag "mismatch" under the score set in Settings); engines: elevenlabs (scribe_v2, word timings), openai (gpt-transcribe; whisper-1 has word timings). Word timings from the transcript are kept for takes whose provider gave none. Speech-to-text is paid and limited per MCP call in seconds; a take already heard by the same engine and model is not sent again unless force.',
+        'QA for takes (the approved take of each line, else its newest; which=all for every take). Audio checks are free and local: empty, clipping, quiet, leading/trailing silence, long pauses, too fast/slow against the project. With stt, the take is also heard back and compared with the text it was made from (flag "mismatch" under the score set in Settings); engines: local (Whisper on this computer: free, no limit, word timings; needs the model, see local_models), elevenlabs (scribe_v2, word timings), openai (gpt-transcribe; whisper-1 has word timings). With the local models "speaker" and "naturalness" it also flags takes that do not sound like the character (otherVoice) and rates how natural each take is (1–5). Word timings from the transcript are kept for takes whose provider gave none. Speech-to-text is paid and limited per MCP call in seconds; a take already heard by the same engine and model is not sent again unless force.',
       inputSchema: {
         project: projectArg,
         keys: z.array(z.string()).optional(),
         which: z.enum(['latest', 'all']).optional(),
-        stt: z.enum(['elevenlabs', 'openai']).optional(),
+        stt: z.enum(['local', 'elevenlabs', 'openai']).optional(),
         model: z.string().optional(),
         force: z.boolean().optional(),
       },
@@ -683,6 +713,151 @@ export function createMcpServer(): McpServer {
         source: 'mcp',
       }),
     ),
+  );
+
+  server.registerTool(
+    'local_models',
+    {
+      description:
+        'Models that run inside Rawi on this computer, free and offline: speech-to-text, voice activity, noise removal, taking voices out of music, telling speakers apart, naturalness, watermark, search by meaning, sound effects and music. action list shows size, licence and what is ready; download fetches one (hundreds of MB: ask the user first). Models with terms (sfx, sfx-lite, music) can only be downloaded after the user accepted the terms in the app or with the CLI; you cannot accept for them.',
+      inputSchema: { action: z.enum(['list', 'download']).optional(), id: z.string().optional() },
+    },
+    wrap(async ({ action, id }) => {
+      if (action === 'download') {
+        if (!id) throw new Error('Give the id of the model.');
+        await core.downloadModel(id);
+      }
+      return core.audioModels();
+    }),
+  );
+
+  server.registerTool(
+    'best_takes',
+    {
+      description:
+        'Order the takes of lines from best to worst by their checks: words heard right, then flags, then naturalness. Run check_takes with which=all first (free with stt=local). approve=true approves the best take of each line that has none approved and whose best take has no flags.',
+      inputSchema: { project: projectArg, keys: z.array(z.string()).optional(), approve: z.boolean().optional() },
+    },
+    wrap(({ project, ...o }) => core.rankTakes(shared(project).id, o)),
+  );
+
+  /** A take of a project shared with agents. */
+  const sharedTake = (id: string) => {
+    const t = core.getTake(id);
+    shared(core.getLine(t.lineId).projectId);
+    return t;
+  };
+
+  server.registerTool(
+    'improve_take',
+    {
+      description:
+        'Make a new take from an existing one on this computer, free; the original stays. action clean: remove background noise. action convert: the same performance in another voice (needs Chatterbox from Settings → Local models): voice is a cloned voice id of the provider "sidecar", or voice_take_id a take whose voice to copy. Copying a voice from a take needs consent=true, and only when the user confirms that the voice\'s owner agreed.',
+      inputSchema: {
+        take_id: z.string(),
+        action: z.enum(['clean', 'convert']),
+        strength: z.number().min(0).max(1).optional().describe('clean: 1 removes all it can'),
+        voice: z.string().optional(),
+        voice_take_id: z.string().optional(),
+        consent: z.boolean().optional(),
+        approve: z.boolean().optional(),
+      },
+    },
+    wrap(({ take_id, action, strength, voice, voice_take_id, consent, approve }) => {
+      const t = sharedTake(take_id);
+      if (action === 'clean') return core.denoiseTake(t.id, { strength, approve, source: 'mcp' });
+      if (voice_take_id) sharedTake(voice_take_id);
+      return core.convertVoice({
+        lineId: t.lineId,
+        takeId: t.id,
+        voice,
+        voiceTakeId: voice_take_id,
+        consent: consent === true,
+        approve,
+        source: 'mcp',
+      });
+    }),
+  );
+
+  server.registerTool(
+    'listen',
+    {
+      description:
+        'Ask a local model about a take or file, free. what recitation: compare a take of a line with a marked Quran passage with the verified text; it lists words to listen to again and never judges tajweed or proves a recitation right. dialect: which Arabic a take sounds like (a hint). watermark: whether a file carries a Rawi watermark, and of which project.',
+      inputSchema: {
+        what: z.enum(['recitation', 'dialect', 'watermark']),
+        take_id: z.string().optional(),
+        path: z.string().optional().describe('watermark: absolute path of an audio file'),
+      },
+    },
+    wrap(({ what, take_id, path: file }) => {
+      if (what === 'watermark') {
+        if (!file && !take_id) throw new Error('Give a path or take_id.');
+        return core.whoseSound(file ?? sharedTake(take_id as string).file, { shared: true });
+      }
+      if (!take_id) throw new Error('Give the take_id.');
+      const t = sharedTake(take_id);
+      return what === 'dialect' ? core.guessDialect(t.id) : core.checkRecitation(t.id);
+    }),
+  );
+
+  server.registerTool(
+    'find_lines',
+    {
+      description:
+        'Lines by meaning, in any language (local model "text-search", free). With query: the lines closest to it. Without: pairs of lines that say nearly the same thing.',
+      inputSchema: {
+        project: projectArg,
+        query: z.string().optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      },
+    },
+    wrap(({ project, query, limit }) => {
+      const id = shared(project).id;
+      return query ? core.searchLines(id, query, { limit }) : core.similarLines(id, { limit });
+    }),
+  );
+
+  server.registerTool(
+    'sounds',
+    {
+      description:
+        "Sound effects and music for a project. action suggest: read the script and propose sounds with prompts (paid: a Claude or Gemini key; nothing is added). add: put proposals in the project as sfx/music lines right after the line they belong with (pass the ideas to keep; then generate them, with variations to choose from). search: the user's own sounds that fit a description (takes of shared projects and the user's sound folders; local, free). use: make a found file a take of a line. Free generation: provider local-sounds (models sfx, sfx-lite, music) when downloaded.",
+      inputSchema: {
+        action: z.enum(['suggest', 'add', 'search', 'use']),
+        project: projectArg.optional(),
+        keys: z.array(z.string()).optional().describe('suggest: only these lines'),
+        music: z.boolean().optional().describe('suggest: false for effects only'),
+        ideas: z
+          .array(
+            z.object({
+              key: z.string(),
+              after: z.string(),
+              kind: z.enum(['sfx', 'music']),
+              prompt: z.string(),
+              seconds: z.number().min(0.5).max(120),
+              loop: z.boolean().default(false),
+              why: z.string().default(''),
+            }),
+          )
+          .optional(),
+        query: z.string().optional(),
+        key: z.string().optional(),
+        file: z.string().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
+    },
+    wrap((a) => {
+      if (a.action === 'search')
+        return core.searchSounds(a.query ?? '', { limit: a.limit, shared: true, source: 'mcp' });
+      if (!a.project) throw new Error('Give the project.');
+      const p = shared(a.project);
+      if (a.action === 'suggest') return core.suggestSounds(p.id, { keys: a.keys, music: a.music, source: 'mcp' });
+      if (a.action === 'add') return core.addSounds(p.id, a.ideas ?? []);
+      const line = a.key ? core.getLines(p.id, { keys: [a.key] })[0] : undefined;
+      if (!line || !a.file) throw new Error('Give the key of a line and the file.');
+      return core.useSound(line.id, a.file, 'mcp');
+    }),
   );
 
   server.registerTool(
@@ -736,10 +911,133 @@ export function createMcpServer(): McpServer {
     }),
   );
 
+  /* ------------------------------------------------------- history, replace */
+
+  server.registerTool(
+    'history',
+    {
+      description:
+        'Version history of a project: every edit to lines, settings and pronunciations by the user or an agent. action: list (revisions, newest first; key limits it to one line), show (what revision rev changed, field by field), versions (all versions of the line key), undo (the last revision, or rev: lines edited again since are left and reported), redo, restore_line (key + version from versions), checkpoint (name the present state, e.g. before a large edit), checkpoints (list), compare (what changed since a checkpoint, and the keys to generate or export again), restore (put the whole project back to a checkpoint: only when the user asks). Going back is itself a revision, so it can be undone. Takes are never deleted by it, and a restored line gets its takes back.',
+      inputSchema: {
+        project: projectArg,
+        action: z.enum([
+          'list',
+          'show',
+          'versions',
+          'undo',
+          'redo',
+          'restore_line',
+          'checkpoint',
+          'checkpoints',
+          'compare',
+          'restore',
+        ]),
+        rev: z.string().optional().describe('Revision id from list'),
+        key: z.string().optional().describe('Line key'),
+        version: z.number().int().optional().describe('Version id from versions'),
+        checkpoint: z.string().optional().describe('Checkpoint name or id'),
+        limit: z.number().int().min(1).max(200).optional(),
+      },
+    },
+    wrap(({ project, action, rev, key, version, checkpoint, limit }) => {
+      const p = shared(project);
+      const need = <T>(v: T | undefined, name: string): T => {
+        if (v === undefined || v === '') throw new Error(`${action} needs ${name}.`);
+        return v;
+      };
+      const lineId = () => {
+        const l = core.getLines(p.id, { keys: [need(key, 'key')] })[0];
+        if (!l) throw new Error(`No line "${key}".`);
+        return l.id;
+      };
+      switch (action) {
+        case 'list':
+          return core.listRevisions(p.id, { limit: limit ?? 30, key });
+        case 'show':
+          return core.revisionChanges(p.id, need(rev, 'rev'), limit ?? 100);
+        case 'versions':
+          return core.lineVersions(lineId());
+        case 'undo':
+          return (rev ? core.undoRevision(p.id, rev) : core.undoLast(p.id)) ?? 'Nothing to undo.';
+        case 'redo':
+          return core.redoLast(p.id) ?? 'Nothing to redo.';
+        case 'restore_line':
+          return core.restoreLine(lineId(), need(version, 'version'));
+        case 'checkpoint':
+          return core.createCheckpoint(p.id, need(checkpoint, 'checkpoint'));
+        case 'checkpoints':
+          return core.listCheckpoints(p.id);
+        case 'compare': {
+          const c = core.getCheckpoint(p.id, need(checkpoint, 'checkpoint'));
+          return {
+            checkpoint: c,
+            keys: core.changedKeysSince(p.id, c.historyId),
+            changes: core.changesSince(p.id, c.historyId, limit ?? 100),
+          };
+        }
+        case 'restore':
+          return core.restoreCheckpoint(p.id, need(checkpoint, 'checkpoint'));
+      }
+    }),
+  );
+
+  server.registerTool(
+    'find_replace',
+    {
+      description:
+        'Find and replace text across the lines of a project. Arabic is matched with or without diacritics. Without apply, shows what would change. Lines containing Quran are never changed (reported in quran). Changed lines lose their approval; the whole replacement can be undone with history.',
+      inputSchema: {
+        project: projectArg,
+        find: z.string().min(1),
+        replace: z.string(),
+        fields: z.array(z.enum(core.REPLACE_FIELDS)).optional().describe('Default: text and tashkeel'),
+        matchCase: z.boolean().optional(),
+        wholeWord: z.boolean().optional(),
+        ignoreMarks: z.boolean().optional().describe('Match Arabic whatever its diacritics (default true)'),
+        keys: z.array(z.string()).optional(),
+        apply: z.boolean().optional(),
+      },
+    },
+    wrap(({ project, apply, ...o }) => {
+      const p = shared(project);
+      const r = apply ? core.replaceInLines(p.id, o) : core.planReplace(p.id, o);
+      return { applied: Boolean(apply), ...r, matches: r.matches.slice(0, 200) };
+    }),
+  );
+
+  server.registerTool(
+    'project_file',
+    {
+      description:
+        'Save a project (lines, settings, pronunciations, audio; never API keys) as one .rawi file to back it up or hand it over, or open such a file as a new project.',
+      inputSchema: {
+        action: z.enum(['save', 'open']),
+        path: z.string().describe('Absolute path of the .rawi file'),
+        project: projectArg.optional().describe('For save'),
+        takes: z
+          .enum(['approved', 'all', 'none'])
+          .optional()
+          .describe('Audio to include: approved (or newest) takes by default'),
+        name: z.string().optional().describe('For open: name of the new project'),
+      },
+    },
+    wrap(({ action, path: file, project, takes, name }) => {
+      if (action === 'open') {
+        const r = core.importBundle(file, { name });
+        return { project: { id: r.project.id, name: r.project.name }, lines: r.lines, takes: r.takes };
+      }
+      if (!project) throw new Error('save needs project.');
+      if (!/\.rawi$/i.test(file)) throw new Error('The file name must end in .rawi.');
+      if (fs.existsSync(file)) throw new Error('That file exists already. Pick another name.');
+      return core.exportBundle(shared(project).id, file, { takes });
+    }),
+  );
+
   server.registerTool(
     'usage',
     {
-      description: 'Characters generated (today and last 30 days), MCP limits, and provider quota where available.',
+      description:
+        'Characters, requests and estimated cost in USD (today and last 30 days, per model and project), requests used today of a daily limit, the monthly budget, MCP limits, and provider quota where available.',
       inputSchema: {},
     },
     wrap(async () => {
@@ -753,7 +1051,11 @@ export function createMcpServer(): McpServer {
         today: core.usageToday(),
         mcpToday: core.usageToday('mcp'),
         limits: { perCall: s['mcp.maxCharsPerCall'], perDay: s['mcp.maxCharsPerDay'] },
-        last30Days: core.usageSummary(30),
+        ...(({ total, byModel, byProject, quotas: requestsToday, month }) => ({
+          last30Days: { total, byModel, byProject },
+          requestsToday,
+          month,
+        }))(core.usageReport(30, { shared: true })),
         quotas,
       };
     }),
@@ -813,14 +1115,19 @@ export function createMcpServer(): McpServer {
     'transcribe_media',
     {
       description:
-        'First step of dubbing: turn a recording or video file into timed lines (speech-to-text with word timings; keys seg_001…, text, startMs/endMs). The audio is extracted locally and only speech is uploaded. A video becomes the background of the timeline for assemble. Paid and limited per MCP call in seconds (Settings).',
+        'First step of dubbing: turn a recording or video file into timed lines (speech-to-text with word timings; keys seg_001…, text, startMs/endMs). The audio is extracted locally and only speech is uploaded. A video becomes the background of the timeline for assemble. With speakers each voice becomes a character; with removeVoices the background keeps only music and effects (both run on this computer and need local models). Engine local is free and uploads nothing; the others are paid and limited per MCP call in seconds (Settings).',
       inputSchema: {
         project: projectArg,
         path: z.string().describe('Absolute path of an audio or video file'),
-        engine: z.enum(['elevenlabs', 'openai']).optional(),
+        engine: z.enum(['local', 'elevenlabs', 'openai']).optional(),
         model: z.string().optional(),
         language: z.string().optional().describe('Spoken language (ISO 639-1); default the project language'),
         pauseMs: z.number().int().optional().describe('New line after a pause this long (default 700)'),
+        speakers: z
+          .union([z.boolean(), z.number().int().min(1).max(20)])
+          .optional()
+          .describe('Tell speakers apart; the number of speakers when known'),
+        removeVoices: z.boolean().optional(),
       },
     },
     wrap(({ project, path: file, ...o }) => core.transcribeToLines(shared(project).id, file, { ...o, source: 'mcp' })),
@@ -914,6 +1221,7 @@ export function createMcpServer(): McpServer {
         consent: z.boolean().optional(),
         consentBy: z.string().optional(),
         removeNoise: z.boolean().optional(),
+        cleanFirst: z.boolean().optional().describe('clone: remove noise on this computer first'),
         transcript: z.string().optional().describe('clone: what is said in the recordings, if known'),
       },
     },
@@ -943,6 +1251,7 @@ export function createMcpServer(): McpServer {
           files: a.files ?? [],
           language: a.language,
           removeNoise: a.removeNoise,
+          cleanFirst: a.cleanFirst,
           transcript: a.transcript,
           consent: a.consent === true,
           consentBy: a.consentBy,

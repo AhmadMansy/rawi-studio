@@ -11,6 +11,9 @@ API (JSON unless noted; errors are {"error": {"message": ...}}):
   POST   /synthesize        {text, engine, voice?, language?, speed?, seed?, exaggeration?, cfg_weight?,
                              temperature?} -> audio/wav
   POST   /clone             {name, audio_base64, language?, filename?, transcript?} -> the new voice
+  POST   /convert           {audio_base64, voice? | target_base64?} -> audio/wav: the same performance in
+                            another voice (needs the chatterbox engine)
+  POST   /dialect           {audio_base64} -> {labels: [{label, score}]} (needs the dialect engine)
   DELETE /voices/<id>       remove a cloned voice
 
 Engines (APIs checked 2026-12-10 against the official READMEs, sources and PyPI metadata):
@@ -57,6 +60,7 @@ import re
 import secrets
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import wave
@@ -238,6 +242,7 @@ class ChatterboxEngine(Engine):
     def load(self, device):
         if self.model is not None:
             return
+        need_watermarker()
         from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 
         # 0.1.7 maps the CUDA-saved checkpoints to the CPU itself on cpu / mps.
@@ -268,6 +273,72 @@ class ChatterboxEngine(Engine):
 
             audio = librosa.effects.time_stretch(audio, rate=max(0.5, min(2.0, speed)))
         return audio, sr
+
+
+    # chatterbox.vc.ChatterboxVC (same package and weights, checked 2026-12-25): generate(audio, target_voice_path)
+    # keeps the words, timing and feeling of the recording and changes who says it.
+    def convert(self, source: str, target: str | None, device: str) -> tuple[object, int]:
+        import librosa
+        import numpy as np
+        import soundfile
+
+        if getattr(self, "vc", None) is None:
+            need_watermarker()
+            from chatterbox.vc import ChatterboxVC
+
+            self.vc = ChatterboxVC.from_pretrained(device)
+        audio, sr = librosa.load(source, sr=24000)
+        parts = []
+        with tempfile.TemporaryDirectory(prefix="rawi-vc-") as tmp:
+            for i, piece in enumerate(split_audio(audio, sr, 24.0)):
+                file = os.path.join(tmp, f"{i}.wav")
+                soundfile.write(file, piece, sr)
+                out = self.vc.generate(file, target_voice_path=target)
+                parts.append(out.detach().float().cpu().numpy().reshape(-1))
+        return np.concatenate(parts), int(self.vc.sr)
+
+
+def need_watermarker() -> None:
+    """Installs from before 2026-12-25 lack setuptools, which Chatterbox needs to mark its audio."""
+    import perth
+
+    if perth.PerthImplicitWatermarker is None:
+        raise ApiError(503, "Chatterbox is not complete. Choose Repair for it in Settings > Local models.")
+
+
+class DialectEngine(Engine):
+    """HuBERT fine-tuned on ADI17 and QASR (Apache-2.0), checked 2026-12-25 on its model card."""
+
+    id = "dialect"
+    label = "Arabic dialect check"
+    module = "transformers"
+    license = "Apache-2.0"
+    languages = ["ar"]
+    REPO = "IbrahimAmin/hubert-arabic-spoken-dialect-classifier"
+    REVISION = "428745539b9f99a94310c971b9a87591939c5cad"
+
+    def load(self, device):
+        if self.model is not None:
+            return
+        from transformers import HubertForSequenceClassification, Wav2Vec2FeatureExtractor
+
+        self.features = Wav2Vec2FeatureExtractor.from_pretrained(self.REPO, revision=self.REVISION)
+        # safetensors only: the repository also holds a pickle file, which must never be loaded.
+        self.model = HubertForSequenceClassification.from_pretrained(
+            self.REPO, revision=self.REVISION, use_safetensors=True).eval()
+
+    def classify(self, samples) -> list[dict]:
+        import torch
+
+        inputs = self.features(samples, sampling_rate=16000, return_tensors="pt")
+        with torch.no_grad():
+            p = self.model(**inputs).logits.softmax(-1)[0].tolist()
+        labels = self.model.config.id2label
+        return sorted(({"label": labels[i], "score": round(v, 5)} for i, v in enumerate(p)),
+                      key=lambda x: -x["score"])
+
+    def synthesize(self, text, voice, req, device):
+        raise ApiError(400, "The dialect check does not speak.")
 
 
 class KokoroEngine(Engine):
@@ -527,14 +598,41 @@ def split_text(text: str, limit: int) -> list[str]:
     return chunks or [text]
 
 
+def split_audio(audio, sr: int, limit: float) -> list:
+    """Pieces of at most `limit` seconds, cut at the quietest moment of each piece's last third."""
+    import numpy as np
+
+    pieces = []
+    size = int(limit * sr)
+    hop = sr // 50
+    while len(audio) > size:
+        start = size * 2 // 3
+        level = [float(np.square(audio[i:i + hop]).sum()) for i in range(start, size - hop, hop)]
+        cut = start + int(np.argmin(level)) * hop + hop // 2
+        pieces.append(audio[:cut])
+        audio = audio[cut:]
+    pieces.append(audio)
+    return pieces
+
+
 def guess_language(text: str) -> str:
     return "ar" if re.search(r"[؀-ۿݐ-ݿࢠ-ࣿ]", text) else "en"
 
 
-ENGINES = {e.id: e for e in (ChatterboxEngine, SilmaEngine, KokoroEngine, DummyEngine)}
+ENGINES = {e.id: e for e in (ChatterboxEngine, SilmaEngine, KokoroEngine, DialectEngine, DummyEngine)}
 
 
 # ----------------------------------------------------------------------------- state
+
+
+def wav_field(req: dict, name: str) -> bytes:
+    try:
+        data = base64.b64decode(str(req.get(name) or ""), validate=True)
+    except Exception:
+        raise ApiError(400, f"{name} is not valid base64.") from None
+    if wav_seconds(data) is None:
+        raise ApiError(400, f"{name} must be a WAV file.")
+    return data
 
 
 class Sidecar:
@@ -627,6 +725,59 @@ class Sidecar:
                 self.busy = False
         return wav_bytes(samples, sr)
 
+    def engine_for(self, engine_id: str) -> Engine:
+        engine = self.engines.get(engine_id)
+        if engine is None or not engine.installed():
+            raise ApiError(503, f"{ENGINES[engine_id].label} is not installed. Install it in Rawi (Settings > Local models).")
+        return engine
+
+    def convert(self, req: dict) -> bytes:
+        source = wav_field(req, "audio_base64")
+        if "dummy" in self.engines and "chatterbox" not in self.engines:  # tests: the recording comes back
+            return source
+        engine = self.engine_for("chatterbox")
+        with tempfile.TemporaryDirectory(prefix="rawi-convert-") as tmp:
+            src = os.path.join(tmp, "source.wav")
+            with open(src, "wb") as f:
+                f.write(source)
+            target = None  # Chatterbox's own voice
+            if req.get("target_base64"):
+                target = os.path.join(tmp, "target.wav")
+                with open(target, "wb") as f:
+                    f.write(wav_field(req, "target_base64"))
+            elif req.get("voice"):
+                voice = self.find_voice(str(req["voice"]))
+                if voice and voice.get("kind") == "clone":
+                    target = voice["path"]
+                elif voice and voice.get("id") != "chatterbox:default":
+                    raise ApiError(400, "Choose a cloned voice or the Chatterbox default voice.")
+            with self.lock:
+                self.busy = True
+                try:
+                    samples, sr = engine.convert(src, target, self.device)
+                finally:
+                    self.busy = False
+        return wav_bytes(samples, sr)
+
+    def dialect(self, req: dict) -> dict:
+        data = wav_field(req, "audio_base64")
+        engine = self.engine_for("dialect")
+        import numpy as np
+
+        with wave.open(io.BytesIO(data), "rb") as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
+                raise ApiError(400, "The audio must be 16 kHz mono 16-bit WAV.")
+            samples = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype("float32") / 32768.0
+        if len(samples) < 16000:
+            raise ApiError(400, "The recording is too short to tell.")
+        with self.lock:
+            self.busy = True
+            try:
+                engine.load(self.device)
+                return {"labels": engine.classify(samples)}
+            finally:
+                self.busy = False
+
     def clone(self, req: dict) -> dict:
         name = str(req.get("name") or "").strip()[:120]
         if not name:
@@ -676,6 +827,8 @@ def make_handler(app: Sidecar, token: str, port_ref: list[int]):
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            if status >= 400:  # its body may be unread, and would be taken for the next request
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(data)
 
@@ -709,14 +862,16 @@ def make_handler(app: Sidecar, token: str, port_ref: list[int]):
                     return self.send_json(200, app.health())
                 if method == "GET" and path == "/voices":
                     return self.send_json(200, {"voices": app.voices()})
-                if method == "POST" and path == "/synthesize":
-                    audio = app.synthesize(self.body())
+                if method == "POST" and path in ("/synthesize", "/convert"):
+                    audio = (app.synthesize if path == "/synthesize" else app.convert)(self.body())
                     self.send_response(200)
                     self.send_header("Content-Type", "audio/wav")
                     self.send_header("Content-Length", str(len(audio)))
                     self.end_headers()
                     self.wfile.write(audio)
                     return None
+                if method == "POST" and path == "/dialect":
+                    return self.send_json(200, app.dialect(self.body()))
                 if method == "POST" and path == "/clone":
                     return self.send_json(200, app.clone(self.body()))
                 if method == "DELETE" and path.startswith("/voices/"):

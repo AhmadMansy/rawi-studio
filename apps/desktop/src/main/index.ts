@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -157,6 +158,48 @@ const api = {
     return core.sidecarStatus({ disk: true });
   },
   sidecarLog: () => core.sidecarLog(40),
+
+  /* Models that run inside the app (core/models.ts). Accepting a licence is only ever a click of the user. */
+  audioModels: () => core.audioModels(),
+  acceptModelTerms: (id: string) => core.acceptModelTerms(id),
+  /** Progress arrives as 'rawi:progress' with jobId `model:<id>`. */
+  downloadAudioModel: async (id: string) => {
+    let last = 0;
+    await core.downloadModel(id, {
+      onProgress: (done, total) => {
+        if (Date.now() - last < 200 && done < total) return;
+        last = Date.now();
+        toWindow('rawi:progress', { jobId: `model:${id}`, done, total, last: { key: '' } });
+      },
+    });
+  },
+  cancelAudioModel: (id: string) => core.cancelModelDownload(id),
+  removeAudioModel: (id: string) => core.removeModel(id),
+
+  /* What they do for takes, lines and sounds (voice-tools.ts, sounds.ts). */
+  denoiseTake: (takeId: string, strength?: number) => core.denoiseTake(takeId, { strength, source: 'ui' }),
+  convertVoice: (o: Omit<core.ConvertRequest, 'source' | 'audio'>) => core.convertVoice({ ...o, source: 'ui' }),
+  guessDialect: (takeId: string) => core.guessDialect(takeId),
+  checkRecitation: (takeId: string) => core.checkRecitation(takeId),
+  rankTakes: (id: string, o?: { keys?: string[]; approve?: boolean }) => core.rankTakes(id, o),
+  searchLines: (id: string, query: string) => core.searchLines(id, query, { limit: 50 }),
+  similarLines: (id: string) => core.similarLines(id),
+  suggestSounds: (id: string, o: { keys?: string[]; music?: boolean }) =>
+    core.suggestSounds(id, { ...o, source: 'ui' }),
+  addSounds: (id: string, ideas: core.SoundIdea[]) => core.addSounds(id, ideas),
+  searchSounds: async (jobId: string, query: string) => {
+    const found = await core.searchSounds(query, {
+      source: 'ui',
+      onProgress: (done, total) => toWindow('rawi:progress', { jobId, done, total, last: { key: '' } }),
+    });
+    return found.map((f) => {
+      const name = createHash('sha256').update(f.file).digest('hex').slice(0, 24) + path.extname(f.file);
+      previews.set(name, f.file);
+      return { ...f, url: `rawi-audio://preview/${encodeURIComponent(name)}` };
+    });
+  },
+  applySound: (lineId: string, file: string) => core.useSound(lineId, file, 'ui'),
+  whoseSound: (file: string) => core.whoseSound(file),
   keyStatus: (provider: string) => core.keyStatus(provider),
   addKey: (provider: string, value: string, label?: string) => {
     core.addKey(provider, value, label);
@@ -198,7 +241,55 @@ const api = {
   getAppSettings: () => core.getAppSettings(),
   setAppSettings: (patch: Partial<core.AppSettings>) => core.setAppSettings(patch),
   usageToday: () => ({ all: core.usageToday(), mcp: core.usageToday('mcp') }),
-  usageSummary: (days?: number) => core.usageSummary(days),
+  usageReport: (days?: number) => core.usageReport(days),
+  billing: () =>
+    core.PROVIDERS.map((p) => ({
+      id: p.id,
+      label: p.label,
+      unit: p.billing?.unit ?? (p.about?.local || p.local ? ('free' as const) : ('characters' as const)),
+      requestQuota: Boolean(p.billing?.requestQuota),
+      hasPrice: Boolean(p.billing?.price),
+      hasKey: core.hasKey(p.id),
+    })),
+
+  /* Version history, find and replace, project files. */
+  listRevisions: (id: string, o?: { limit?: number; before?: number }) => core.listRevisions(id, o),
+  revisionChanges: (id: string, rev: string) => core.revisionChanges(id, rev),
+  undo: (id: string) => core.undoLast(id),
+  redo: (id: string) => core.redoLast(id),
+  undoRevision: (id: string, rev: string) => core.undoRevision(id, rev),
+  undoState: (id: string) => core.undoState(id),
+  restoreTo: (id: string, historyId: number) => core.restoreTo(id, historyId),
+  lineVersions: (lineId: string) => core.lineVersions(lineId),
+  restoreLine: (lineId: string, version: number) => core.restoreLine(lineId, version),
+  listCheckpoints: (id: string) => core.listCheckpoints(id),
+  createCheckpoint: (id: string, name: string) => core.createCheckpoint(id, name),
+  deleteCheckpoint: (id: string, checkpoint: string) => core.deleteCheckpoint(id, checkpoint),
+  restoreCheckpoint: (id: string, checkpoint: string) => core.restoreCheckpoint(id, checkpoint),
+  compareCheckpoint: (id: string, checkpoint: string) => {
+    const c = core.getCheckpoint(id, checkpoint);
+    return { keys: core.changedKeysSince(id, c.historyId), changes: core.changesSince(id, c.historyId, 500) };
+  },
+  planReplace: (id: string, o: core.ReplaceOptions) => core.planReplace(id, o),
+  replaceInLines: (id: string, o: core.ReplaceOptions) => core.replaceInLines(id, o),
+  saveBundle: async (id: string, takes: NonNullable<core.BundleOptions['takes']>) => {
+    const name = core.getProject(id).name.replace(/[<>:"/\\|?*]/g, '_');
+    const r = await dialog.showSaveDialog(win as BrowserWindow, {
+      defaultPath: `${name}.rawi`,
+      filters: [{ name: 'Rawi Studio', extensions: ['rawi'] }],
+    });
+    return r.canceled || !r.filePath ? null : core.exportBundle(id, r.filePath, { takes });
+  },
+  openBundle: async () => {
+    const r = await dialog.showOpenDialog(win as BrowserWindow, {
+      properties: ['openFile'],
+      filters: [{ name: 'Rawi Studio', extensions: ['rawi'] }],
+    });
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    const b = core.importBundle(file);
+    return { id: b.project.id, name: b.project.name, lines: b.lines, takes: b.takes };
+  },
 
   listProjects: () => core.listProjects(),
   getProject: (id: string) => core.getProject(id),
@@ -244,7 +335,26 @@ const api = {
 
   estimate: (id: string, o: core.SelectOptions) => {
     const e = core.estimate(id, o);
-    return { toGenerate: e.toGenerate, cached: e.cached, chars: e.chars, byProvider: e.byProvider };
+    const month = core.usageReport(1).month;
+    return {
+      toGenerate: e.toGenerate,
+      cached: e.cached,
+      chars: e.chars,
+      requests: e.requests,
+      cost: e.cost,
+      byProvider: e.byProvider,
+      /** Largest group of lines sharing a request. */
+      sharedBy: Math.max(0, ...e.batches.map((b) => b.length)),
+      /** Whether a cheaper tier exists for a voice in this run. */
+      economyAvailable: e.items.some(
+        (i) => !i.cachedTakeId && core.provider(i.voicing.provider).billing?.flex?.(i.voicing.model),
+      ),
+      quotas: Object.keys(e.byProvider).flatMap((id) => {
+        const limit = core.getAppSettings()['quota.requestsPerDay'][id];
+        return limit ? [{ provider: id, limit, used: core.requestsToday(id) }] : [];
+      }),
+      month,
+    };
   },
   generate: async (jobId: string, id: string, o: core.SelectOptions & { autoApprove?: boolean }) => {
     const ac = new AbortController();
@@ -282,7 +392,7 @@ const api = {
   },
   pickFile: async (kind: 'audio' | 'media' | 'book' | 'any', multi = false) => {
     const filters: Record<string, { name: string; extensions: string[] }[]> = {
-      audio: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'ogg', 'opus', 'flac', 'webm'] }],
+      audio: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'ogg', 'opus', 'flac', 'webm', 'aif', 'aiff'] }],
       media: [
         {
           name: 'Audio or video',
@@ -354,8 +464,32 @@ const api = {
       source: 'ui',
       onProgress: (done, total) => toWindow('rawi:progress', { jobId, done, total, last: { key: '' } }),
     }),
-  transcribeToLines: (id: string, file: string, o: Omit<core.TranscribeOptions, 'source'>) =>
-    core.transcribeToLines(id, file, { ...o, source: 'ui' }),
+  /** Progress: total 100, last.key = the step (listen, speakers, voices). */
+  transcribeToLines: async (
+    jobId: string,
+    id: string,
+    file: string,
+    o: Omit<core.TranscribeOptions, 'source' | 'signal' | 'onProgress'>,
+  ) => {
+    const ac = new AbortController();
+    running.set(jobId, ac);
+    try {
+      return await core.transcribeToLines(id, file, {
+        ...o,
+        source: 'ui',
+        signal: ac.signal,
+        onProgress: (step, share) =>
+          toWindow('rawi:progress', { jobId, done: Math.round(share * 100), total: 100, last: { key: step } }),
+      });
+    } finally {
+      running.delete(jobId);
+    }
+  },
+  useBackground: (jobId: string, id: string, file: string) =>
+    core.useBackground(id, file, {
+      onProgress: (share) =>
+        toWindow('rawi:progress', { jobId, done: Math.round(share * 100), total: 100, last: { key: 'voices' } }),
+    }),
   assembleProject: (id: string, o: Partial<core.AssembleProfile> & { keys?: string[] }) => core.assembleProject(id, o),
   muxVideo: (video: string, audio: string) => core.muxVideo(video, audio, audio.replace(/\.[^.]+$/, '.dubbed.mp4')),
   importBook: (id: string, file: string) => {
@@ -554,7 +688,7 @@ function mcpSpec(http: boolean) {
 ipcMain.handle('rawi', async (_e, method: keyof Api, args: unknown[]) => {
   const fn = api[method] as ((...a: unknown[]) => unknown) | undefined;
   if (!fn) throw new Error(`Unknown method ${String(method)}`);
-  return fn(...args);
+  return core.withHistory({ source: 'ui', action: method }, () => fn(...args));
 });
 
 function createWindow() {

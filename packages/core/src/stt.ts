@@ -1,3 +1,4 @@
+import { localStt } from './local-stt.ts';
 import { failure, HOUR, TIMEOUT_MS } from './providers/http.ts';
 import type { WordTiming } from './providers/types.ts';
 
@@ -35,6 +36,8 @@ export interface SttEngine {
   keyProvider: string;
   /** False for engines that run on this computer. */
   needsKey?: boolean;
+  /** Local engines: whether the model's files are on this computer. */
+  ready?(model: string): boolean;
   models: SttModel[];
   defaultModel: string;
   transcribe(
@@ -44,6 +47,9 @@ export interface SttEngine {
     language?: string,
   ): Promise<SttResult>;
 }
+
+/** Runs on this computer: costs nothing, so no usage and no seconds limit. */
+export const freeStt = (e: SttEngine) => e.keyProvider === 'local';
 
 const blob = (a: { data: Buffer; mime: string }) => new Blob([new Uint8Array(a.data)], { type: a.mime });
 
@@ -117,7 +123,7 @@ export const openaiStt: SttEngine = {
   },
 };
 
-export const STT_ENGINES: SttEngine[] = [elevenlabsStt, openaiStt];
+export const STT_ENGINES: SttEngine[] = [elevenlabsStt, openaiStt, localStt];
 
 export function sttEngine(id: string): SttEngine {
   const e = STT_ENGINES.find((x) => x.id === id);

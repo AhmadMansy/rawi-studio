@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { NeedsModels } from './AudioModels.tsx';
 import { api } from './api.ts';
 import { useI18n } from './i18n.ts';
 import { useRecorder } from './Recorder.tsx';
@@ -191,6 +192,7 @@ function Clone({ providers }: { providers: Cap[] }) {
   const [language, setLanguage] = useState('ar');
   const [samples, setSamples] = useState<Sample[]>([]);
   const [denoise, setDenoise] = useState(true);
+  const [cleanFirst, setCleanFirst] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [consent, setConsent] = useState(false);
   const [consentBy, setConsentBy] = useState('');
@@ -244,6 +246,7 @@ function Clone({ providers }: { providers: Cap[] }) {
         language,
         files,
         removeNoise: denoise,
+        cleanFirst,
         transcript: transcript.trim() || undefined,
         consent,
         consentBy: consentBy.trim() || undefined,
@@ -320,6 +323,11 @@ function Clone({ providers }: { providers: Cap[] }) {
         <input type="checkbox" checked={denoise} onChange={(e) => setDenoise(e.target.checked)} />
         {t('labDenoise')}
       </label>
+      <label className="check">
+        <input type="checkbox" checked={cleanFirst} onChange={(e) => setCleanFirst(e.target.checked)} />
+        {t('labCleanFirst')}
+      </label>
+      {cleanFirst && <NeedsModels ids={['denoise']} why={t('needsModelFirst')} onReady={() => {}} />}
       <div className="consent">
         <label className="check">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />

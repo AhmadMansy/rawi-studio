@@ -2,3 +2,6 @@
 # 0.1.7 is the last PyPI release (2026-03-26); it pins torch/torchaudio 2.6.0, transformers 5.2.0, numpy < 2 (Python < 3.13).
 # Windows: PyPI's torch is CPU-only; for an NVIDIA GPU install the CUDA build of torch 2.6.0 into the same venv.
 chatterbox-tts==0.1.7
+# Chatterbox's Perth watermarker imports pkg_resources, which newer setuptools no longer has and uv environments
+# start without; without it every generation fails (found 2026-12-25).
+setuptools==80.9.0

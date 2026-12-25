@@ -51,7 +51,7 @@ revision counter and refreshes when Claude or the CLI changes a project.
 
 | #       | Scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                                                                                                                                                                                                                                                         |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools, now 28), CLI, bilingual desktop UI, several keys per provider with automatic failover                                                                                                                                                                          | **Done** (live provider calls not yet run: no keys on the machine)                                                                                                                                                                                             |
+| **M0**  | Monorepo, core, SQLite, keychain, Gemini + ElevenLabs, import (text, CSV/TSV, JSON/i18n, YAML, SRT, Markdown), takes, approve, cache, quota fallback chain, lexicon, export + manifests, MCP (18 tools at first), CLI, bilingual desktop UI, several keys per provider with automatic failover                                                                                                                                                                         | **Done** (live provider calls not yet run: no keys on the machine)                                                                                                                                                                                             |
 | **M1a** | Tashkeel with LLMs (Claude, Gemini), each result kept per line, side-by-side comparison, per-word picker, word locks; Quran spans from the verified Uthmani text (Tanzil) with detection of Quran in ordinary spelling                                                                                                                                                                                                                                                 | **Done** (engine calls checked with mocks only: no keys on the machine)                                                                                                                                                                                        |
 | **M1b** | Local tashkeel: rawi-ensemble (Apache-2.0, 5 MB int8 ONNX, pinned and checksum-checked) on onnxruntime-node, free and offline; every engine leaves Quran it detects alone even when unmarked                                                                                                                                                                                                                                                                           | **Done**                                                                                                                                                                                                                                                       |
 | **M1c** | Tashkeel servers behind the same engine interface: Mishkal (self-hosted or its public server) and any Hugging Face / custom inference endpoint (no hosted vendor API is alive, documented and commercially usable today)                                                                                                                                                                                                                                               | **Done** (Mishkal checked live against its public server; the endpoint engine with mocks only)                                                                                                                                                                 |
@@ -66,6 +66,8 @@ revision counter and refreshes when Claude or the CLI changes a project.
 | **M4c** | Word splicing between takes; local models in a Python sidecar (Chatterbox Multilingual with Arabic and cloning, Kokoro); signed installers (Developer ID + notarization, Authenticode or Azure Trusted Signing, only when secrets are set) and auto-update from GitHub releases                                                                                                                                                                                        | **Done** (splicing checked with real audio in the app; sidecar checked with its test engine, the real models not run here; signing, notarization and a full update not yet run)                                                                                |
 | **M5**  | Intel/universal macOS builds, a first signed and notarized release, an end-to-end update test, SILMA TTS as a second Arabic local engine, cloud tashkeel (M1c)                                                                                                                                                                                                                                                                                                         | **In progress**: Intel build in the release workflow (merged `latest-mac.yml`); update tested locally up to Squirrel.Mac refusing the ad-hoc signature; SILMA engine added but not yet run; M1c done. Waiting on signing accounts for the first signed release |
 | **M6**  | Studio link and local audio: `api.json` discovery file; per-client limits (local engines exempt from character caps); sound effects, music, video-to-audio, speech-to-text and alignment from **Voxarium** (its M4) through the Voxarium provider; mouth-shape (viseme) timings and cue export for lip sync and video timelines; the Python sidecar retired in favour of Voxarium. Partner: the Mashhad video studio, which drives Rawi over MCP (see "Studio link")   | **Planned** (2026-12-17)                                                                                                                                                                                                                                       |
+| **M7**  | Cost and versions: several lines in one request, cut back into one take per line; Gemini Flex (half price); requests, tokens and cost of every generation, monthly budget, Usage & cost page; version history of every edit with undo/redo, checkpoints and compare; find and replace; projects as one `.rawi` file (see "Cost and versions")                                                                                                                          | **Done** (2026-12-25), not yet tried against live providers                                                                                                                                                                                                    |
+| **M8**  | Models on this computer: free speech-to-text for QA and dubbing (Arabic dialects and Quran included), sound effects and music from a prompt, sound suggestions for a script, search in the user's own sounds, noise removal, voice removal from a video, speakers told apart, voice conversion, wrong-voice and naturalness checks, best take, dialect hint, recitation check, search by meaning, watermark, several takes at once (see "Models on this computer")     | **Done** (2026-12-25), see the section for what was tried with real models                                                                                                                                                                                     |
 
 ## Quran rule
 
@@ -158,7 +160,8 @@ AI version was voted down and the comments for each line.
 `list_takes`, `approve_take`, `splice_take`, `add_audio_take`, `import_audio_folder`, `export`, `assemble`, `usage`, `tashkeel`,
 `list_tashkeel_engines`, `local_tashkeel_model`, `get_tashkeel`, `edit_tashkeel`, `quran_spans`, `voice_library`,
 `voice_lab`, `switch_provider`, `check_takes`, `review_queue`, `translate_project`, `transcribe_media`, `speak`,
-`crowd`; prompts `voice_app_strings`, `voice_game_dialogue`, `dub_video`, `narrate_book`, `sound_design`.
+`crowd`, `history`, `find_replace`, `project_file`, `local_models`, `best_takes`, `improve_take`, `listen`, `find_lines`,
+`sounds`; prompts `voice_app_strings`, `voice_game_dialogue`, `dub_video`, `narrate_book`, `sound_design`.
 
 Guardrails: per-call and per-day character limits for MCP (Settings), projects can be hidden from
 agents and the API, keys and the API token are never returned. Webhooks are not managed over MCP
@@ -311,3 +314,64 @@ Mashhad ──MCP / REST──► Rawi (cast, tashkeel, takes, QA, mix, cloud pr
 
 Checks: unit tests for limits per client, viseme building and cue export; mocked-fetch tests for the new Voxarium
 calls; one end-to-end run with a real Voxarium once its M4 lands.
+
+## Cost and versions (M7, checked 2026-12-25)
+
+**What Gemini charges for.** Gemini speech is billed by token (text in, audio out), not by request
+([pricing](https://aistudio.google.com/docs/pricing)), so ten lines in one request cost about the same as ten requests.
+Requests per day are limited though ([rate limits](https://aistudio.google.com/docs/rate-limits)), so sharing requests
+makes the daily quota last longer. The way to pay less is the [Flex tier](https://aistudio.google.com/docs/flex-inference):
+half price for the 3.8 speech models, 1–15 minutes, may be refused when full (Rawi then uses the normal tier).
+
+- **Shared requests** (`batch.ts`): lines with the same voicing go in one request with a long pause between them, up to
+  `batch.maxLines` / `batch.maxChars`. The audio is cut at the provider's word times, or at the pauses that best fit the
+  length of each line. When the cut is not certain the lines are made one by one (that costs the shared request too), and
+  after two such failures the voice stops sharing for the run. `batch.mode` `auto` does this only where requests are
+  limited or priced; a price per request can be set for any provider. Takes have the same hash as single ones.
+- **Cost** (`billing.ts`): each `usage` row keeps requests, lines, tokens, tier and estimated cost at list price.
+  `budget.monthlyUsd` stops agents and the API; the app only warns.
+- **History** (`history.ts`, SQL triggers in `db.ts`): every change to a line, a project's settings or its lexicon is
+  recorded with who made it; one user action or tool call is one revision. Undo, redo, going back to a point and
+  restoring one line are new revisions, so nothing is lost. Undoing an older revision leaves what was edited since and
+  reports it. The agent switch is never changed by going back. The global lexicon is not versioned.
+- **Project files** (`bundle.ts`): `.rawi` is a ZIP with `project.json` and the audio. No keys, no local folders. Opening
+  one always makes a new project.
+
+## Models on this computer (M8, checked 2026-12-25)
+
+ONNX models that run inside Rawi on the processor (`models.ts`), free and offline. Each is downloaded when the user asks,
+at a pinned revision, checked against its SHA-256, and can be removed. They are separate from the local voices of the
+Python sidecar. M6 planned local sound effects and speech-to-text through Voxarium; Rawi now has its own, so that link is
+optional.
+
+| Model id                           | Model                                | For                                                   | Licence                       |
+| ---------------------------------- | ------------------------------------ | ----------------------------------------------------- | ----------------------------- |
+| `whisper-small`, `whisper-turbo`   | OpenAI Whisper                       | Hearing takes back, media → timed lines, word timings | MIT                           |
+| `whisper-dialect`, `whisper-quran` | Whisper fine-tunes                   | Arabic dialects; recitation check (Tarteel)           | Apache-2.0                    |
+| `vad`                              | Silero VAD                           | Where speech is; cutting shared requests              | MIT                           |
+| `denoise`                          | DeepFilterNet3                       | Cleaning takes and clone samples                      | MIT                           |
+| `separate`                         | HTDemucs                             | The background of a video without its voices          | MIT                           |
+| `speaker`, `diarize`               | WeSpeaker, pyannote segmentation 3.0 | Wrong-voice flag; who speaks when                     | CC-BY-4.0, MIT                |
+| `naturalness`                      | UTMOS22 strong                       | Best take                                             | MIT                           |
+| `text-search`                      | multilingual-e5-small                | Lines by meaning, near duplicates                     | MIT                           |
+| `sound-search`                     | CLAP                                 | The user's sounds by description                      | Apache-2.0                    |
+| `watermark`                        | AudioSeal                            | Inaudible mark in exports                             | MIT                           |
+| `sfx`, `sfx-lite`, `music`         | Stable Audio 3 Small                 | Sound effects and music                               | Stability AI Community, Gemma |
+
+- **Terms**: Stable Audio is free below 1,000,000 US dollars of yearly revenue, asks commercial users to register, and says
+  "Powered by Stability AI". Only a person can accept them (a click in the app or `--accept`), never an agent.
+- **Sounds** (`providers/local-sounds.ts`, `sounds.ts`): the model reads English, so other prompts are translated once by the
+  user's Claude or Gemini key. Loops are made by folding the end into the start. Suggestions are only proposals.
+- **Recitation check**: compares what is heard with the verified text and lists words to listen to again. It cannot judge
+  tajweed or vowels and is never a verdict. Naturalness is not measured for Quran: the model knows everyday speech only.
+- **Voice conversion** (Chatterbox) and the **dialect hint** (HuBERT classifier) run in the Python sidecar. Copying the voice
+  of a take needs `consent: true`.
+- **Left out**: classifiers built on Meta MMS and Open-Unmix weights (non-commercial), and ACE-Step and MOSS-SoundEffect
+  (they need a larger graphics card than we could test on).
+
+**Tried with the real models** (Windows, 8-core processor, no graphics card used): every model above ran. Two speakers told
+apart in a dialogue; a wrong voice flagged (likeness 0.22 against about 0.84 for the right one); four ayat by a known
+reciter heard, with one false doubt at a final word; the watermark found after MP3; a voice removed from music; sounds and
+music matched their descriptions best (measured with CLAP); a voice converted with the same words and length. A 4-second
+sound takes about 25 s and 4 GB of memory. **Not tried**: suggestions and prompt translation with a live Claude or Gemini key
+(tested with mocked answers), how often the dialect hint is right, long videos, macOS and Linux.

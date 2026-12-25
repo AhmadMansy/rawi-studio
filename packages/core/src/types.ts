@@ -25,6 +25,8 @@ export interface ExportProfile {
   loudnessLufs?: number;
   /** approved: only lines with an approved take. latest: approved, else newest take. */
   only: 'approved' | 'latest';
+  /** Hide an inaudible number in every clip, so a copy can be recognised as yours (AudioSeal). */
+  watermark?: boolean;
   manifest: 'none' | 'json' | 'js-global';
   manifestPath?: string;
   /** For js-global: window.<name> = [keys]. */
@@ -194,7 +196,11 @@ export type QaFlag =
   | 'longPause'
   | 'tooFast'
   | 'tooSlow'
-  | 'mismatch';
+  | 'mismatch'
+  /** Does not sound like the character's other takes. */
+  | 'otherVoice'
+  /** Words of a Quran passage to listen to again. */
+  | 'recitation';
 
 export interface TakeQa {
   checkedAt: number;
@@ -222,6 +228,16 @@ export interface TakeQa {
     missing: number[];
     /** Heard but not in the script. */
     extra: string[];
+    checkedAt: number;
+  };
+  /** How natural it sounds, 1–5 (a model's guess; compare takes of one line, not projects). */
+  natural?: number;
+  /** Likeness (0–1) to the same character's takes on other lines. */
+  voiceLikeness?: number;
+  recitation?: {
+    heard: string;
+    doubts: { index: number; word: string; heard: string | null; ref: string }[];
+    words: number;
     checkedAt: number;
   };
   /** Where take.timings came from when the provider gave none. */

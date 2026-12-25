@@ -1,15 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { looseKey, words } from './arabic.ts';
+import { looksLikeQuran, words } from './arabic.ts';
 import { analyzePcm, decodePcm, peaksOf } from './audio.ts';
 import { openDb } from './db.ts';
 import { getAppSettings, getLines, getProject, getTake, listTakes } from './engine.ts';
+import { naturalness } from './local-audio.ts';
+import { modelReady } from './models.ts';
 import type { WordTiming } from './providers/types.ts';
 import { activeKeys } from './secrets.ts';
-import { STT_ENGINES, sttEngine } from './stt.ts';
-import { withKeys } from './tashkeel.ts';
+import { freeStt, STT_ENGINES, sttEngine } from './stt.ts';
+import { quranSpansOf, withKeys } from './tashkeel.ts';
 import type { Line, QaFlag, Source, Take, TakeQa } from './types.ts';
+import { OTHER_VOICE, voicesOf } from './voice-tools.ts';
 import { emit } from './webhooks.ts';
+import { alignWords } from './word-align.ts';
+
+export { type AlignOp, alignWords, compareKey } from './word-align.ts';
 
 /*
  * QA for takes: audio checks (free, local), hearing the take back with speech-to-text and
@@ -21,55 +27,6 @@ const db = () => openDb();
 const now = () => Date.now();
 
 /* --------------------------------------------------------------- comparison */
-
-const DIGITS = /[\u{0660}-\u{0669}\u{06F0}-\u{06F9}]/gu;
-/** Same word for comparison: no marks, alef/hamza/ta marbuta folded, digits as 0-9, no case. */
-export const compareKey = (w: string) =>
-  looseKey(w)
-    .replace(DIGITS, (d) => String((d.codePointAt(0) as number) & 0xf))
-    .toLowerCase();
-
-export type AlignOp =
-  | { op: 'match' | 'sub'; s: number; h: number }
-  | { op: 'del'; s: number }
-  | { op: 'ins'; h: number };
-
-/** Word-level edit alignment of the script against what was heard. */
-export function alignWords(script: string[], heard: string[]): AlignOp[] {
-  const a = script.map(compareKey);
-  const b = heard.map(compareKey);
-  const n = a.length;
-  const m = b.length;
-  const d: number[][] = Array.from({ length: n + 1 }, (_, i) =>
-    Array.from({ length: m + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
-  );
-  for (let i = 1; i <= n; i++)
-    for (let j = 1; j <= m; j++) {
-      const row = d[i] as number[];
-      const up = d[i - 1] as number[];
-      row[j] = Math.min(
-        (up[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1),
-        (up[j] as number) + 1,
-        (row[j - 1] as number) + 1,
-      );
-    }
-  const ops: AlignOp[] = [];
-  let i = n;
-  let j = m;
-  while (i > 0 || j > 0) {
-    const cur = (d[i] as number[])[j] as number;
-    if (i > 0 && j > 0 && cur === ((d[i - 1] as number[])[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1)) {
-      ops.push({ op: a[i - 1] === b[j - 1] ? 'match' : 'sub', s: i - 1, h: j - 1 });
-      i--;
-      j--;
-    } else if (i > 0 && cur === ((d[i - 1] as number[])[j] as number) + 1) {
-      ops.push({ op: 'del', s: --i });
-    } else {
-      ops.push({ op: 'ins', h: --j });
-    }
-  }
-  return ops.reverse();
-}
 
 /** How much of the script was heard: score, the script words missed, the extra words heard. */
 export function compareTranscript(script: string, transcript: string) {
@@ -121,6 +78,8 @@ export function flagsOf(qa: TakeQa, medianRate: number | null, minScore: number)
     }
   }
   if (qa.stt && qa.stt.score < minScore) f.push('mismatch');
+  if (qa.voiceLikeness !== undefined && qa.voiceLikeness < OTHER_VOICE) f.push('otherVoice');
+  if (qa.recitation?.doubts.length) f.push('recitation');
   return f;
 }
 
@@ -145,6 +104,10 @@ export function listSttEngines() {
     models: e.models,
     defaultModel: e.defaultModel,
     hasKey: e.needsKey === false || activeKeys(e.keyProvider).length > 0,
+    /** Runs on this computer, free. */
+    local: freeStt(e),
+    /** Local engines: the models whose files are here. */
+    ready: e.models.filter((m) => e.ready?.(m.id) ?? true).map((m) => m.id),
   }));
 }
 
@@ -156,6 +119,11 @@ export interface CheckOptions {
   which?: 'latest' | 'all';
   /** Also hear the takes back with this speech-to-text engine (paid). */
   stt?: { engine: string; model?: string };
+  /**
+   * Also use the models on this computer: does it sound like the character (voice prints), and how natural is
+   * it. Default: when their files are downloaded.
+   */
+  listen?: boolean;
   /** Check again even when a result exists. */
   force?: boolean;
   source?: Source;
@@ -215,10 +183,11 @@ export async function checkTakes(projectId: string, opts: CheckOptions = {}): Pr
   const needsStt = (t: Take) =>
     Boolean(stt) && (opts.force || !t.qa?.stt || t.qa.stt.engine !== stt?.id || t.qa.stt.model !== model);
 
-  if (stt && (opts.source === 'mcp' || opts.source === 'api')) {
+  const remote = opts.source === 'mcp' || opts.source === 'api';
+  if (remote) {
     if (!p.mcpEnabled) throw new Error(`Project "${p.name}" is not shared with agents and the API.`);
     const seconds = items.filter((x) => needsStt(x.take)).reduce((a, x) => a + (x.take.durationMs ?? 0) / 1000, 0);
-    if (seconds > s['mcp.maxSttSecondsPerCall'])
+    if (stt && !freeStt(stt) && seconds > s['mcp.maxSttSecondsPerCall'])
       throw new Error(
         `This would transcribe ${Math.round(seconds)} s of audio; the MCP limit per call is ${s['mcp.maxSttSecondsPerCall']} s. Pass fewer keys or raise the limit in Settings.`,
       );
@@ -240,6 +209,25 @@ export async function checkTakes(projectId: string, opts: CheckOptions = {}): Pr
     }
     pending.push({ line, take, qa, ...(error ? { error } : {}) });
     saveQa(take.id, qa);
+  }
+
+  if (opts.listen !== false) {
+    const sound = pending.filter((x) => !x.error && x.line.kind === 'speech');
+    const like = await voicesOf(p.id, sound);
+    for (const x of sound) {
+      const v = like.get(x.take.id);
+      if (v === undefined) delete x.qa.voiceLikeness;
+      else x.qa.voiceLikeness = v;
+      // The model knows everyday speech only: it calls a master's Quran recitation unnatural.
+      if (quranSpansOf(x.line.id).length || looksLikeQuran(x.take.textUsed)) delete x.qa.natural;
+      else if (modelReady('naturalness') && (x.qa.natural === undefined || opts.force)) {
+        try {
+          x.qa.natural = Math.round((await naturalness(x.take.file)) * 100) / 100;
+        } catch (e) {
+          x.error = `Could not judge how natural it sounds: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+    }
   }
 
   const out: CheckResult[] = [];
@@ -269,11 +257,13 @@ export async function checkTakes(projectId: string, opts: CheckOptions = {}): Pr
           x.timings = alignTimings(x.take.textUsed, r.words);
           x.qa.timingsFrom = `${stt.id}/${model}`;
         }
-        db()
-          .prepare(
-            'INSERT INTO usage(provider, model, chars, source, project_id, at, seconds) VALUES (?, ?, 0, ?, ?, ?, ?)',
-          )
-          .run(stt.keyProvider, model, opts.source ?? 'ui', p.id, now(), (x.qa.audio?.durationMs ?? 0) / 1000);
+        // Engines on this computer cost nothing and are no usage.
+        if (!freeStt(stt))
+          db()
+            .prepare(
+              'INSERT INTO usage(provider, model, chars, source, project_id, at, seconds) VALUES (?, ?, 0, ?, ?, ?, ?)',
+            )
+            .run(stt.keyProvider, model, opts.source ?? 'ui', p.id, now(), (x.qa.audio?.durationMs ?? 0) / 1000);
       } catch (e) {
         x.error = e instanceof Error ? e.message : String(e);
       }

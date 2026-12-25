@@ -114,6 +114,33 @@ export async function decodePcm(file: string, rate = 16000): Promise<Int16Array>
   return new Int16Array(copy.buffer, copy.byteOffset, Math.floor(copy.byteLength / 2));
 }
 
+/** Decode any audio file to float samples at `rate`; more than one channel comes back separately. */
+export async function decodeFloat(file: string, rate: number, channels = 1): Promise<Float32Array[]> {
+  const { stdout } = (await run(
+    ffmpegPath(),
+    ['-loglevel', 'error', '-i', file, '-vn', '-ac', String(channels), '-ar', String(rate), '-f', 'f32le', '-'],
+    { windowsHide: true, encoding: 'buffer', maxBuffer: 1024 * 1024 * 1024 },
+  )) as unknown as { stdout: Buffer };
+  const n = Math.floor(stdout.length / 4 / channels);
+  const out = Array.from({ length: channels }, () => new Float32Array(n));
+  for (let i = 0; i < n; i++)
+    for (let c = 0; c < channels; c++) (out[c] as Float32Array)[i] = stdout.readFloatLE((i * channels + c) * 4);
+  return out;
+}
+
+/** Float channels as a 16-bit WAV. */
+export function floatToWav(channels: Float32Array[], rate: number): Buffer {
+  const n = channels[0]?.length ?? 0;
+  const pcm = Buffer.alloc(n * channels.length * 2);
+  let at = 0;
+  for (let i = 0; i < n; i++)
+    for (const c of channels) {
+      pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, c[i] as number)) * 32767), at);
+      at += 2;
+    }
+  return pcmToWav(pcm, rate, channels.length);
+}
+
 const toDb = (x: number) => (x > 0 ? 20 * Math.log10(x / 32768) : -120);
 
 export interface AudioStats {

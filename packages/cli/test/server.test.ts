@@ -100,6 +100,31 @@ describe('local HTTP API', () => {
     expect((await call('/v1/projects', { headers: { 'x-api-key': token } }, false)).status).toBe(200);
   });
 
+  it('versions edits per caller, with undo, checkpoints and replace', async () => {
+    const id = core.createProject({ name: 'Versions' }).id;
+    const post = (p: string, b: unknown = {}) =>
+      call(`/v1/projects/Versions${p}`, { method: 'POST', body: JSON.stringify(b) }).then((r) => r.json());
+    await post('/lines', { lines: [{ key: 'a', text: 'The red fox' }] });
+    await post('/checkpoints', { name: 'first' });
+    expect(await post('/replace', { find: 'red', replace: 'blue' })).toMatchObject({ applied: false, count: 1 });
+    expect(core.getLines(id)[0]?.text).toBe('The red fox');
+    await post('/replace', { find: 'red', replace: 'blue', apply: true });
+    const revs = await (await call('/v1/projects/Versions/history')).json();
+    expect(revs[0]).toMatchObject({ source: 'api', edited: 1, keys: ['a'] });
+    const c = await (await call('/v1/projects/Versions/checkpoints/first')).json();
+    expect(c).toMatchObject({ keys: ['a'], changedSince: 1 });
+    await post('/undo');
+    expect(core.getLines(id)[0]?.text).toBe('The red fox');
+    await post('/redo');
+    expect(core.getLines(id)[0]?.text).toBe('The blue fox');
+    await post('/checkpoints/first/restore');
+    expect(core.getLines(id)[0]?.text).toBe('The red fox');
+    expect((await call('/v1/projects/Private/history')).status).toBe(403);
+    core.recordUsage({ provider: 'fakeapi', chars: 5, source: 'ui', projectId: core.getProject('Private').id });
+    expect(await (await call('/v1/usage')).text()).not.toContain('Private');
+    core.deleteProject(id);
+  });
+
   it('refuses foreign hosts and browser origins that are not allowed', async () => {
     const http = await import('node:http');
     const status = await new Promise<number>((resolve) => {

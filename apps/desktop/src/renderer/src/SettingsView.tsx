@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AudioModelsSection } from './AudioModels.tsx';
 import { type AppSettings, api } from './api.ts';
 import { Icon, type IconName } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
@@ -29,7 +30,6 @@ export function SettingsView() {
   const [services, reloadServices] = useLoad(() => api.keyServices(), []);
   const [info] = useLoad(() => api.appInfo(), []);
   const [today] = useLoad(() => api.usageToday(), []);
-  const [summary] = useLoad(() => api.usageSummary(30), []);
   const [settings, setSettings] = useState<AppSettings>();
 
   useEffect(() => {
@@ -107,6 +107,8 @@ export function SettingsView() {
         ))}
       </section>
 
+      <AudioModelsSection head={<SectionHead icon="bolt" title={t('modelsTitle')} hint={t('modelsHint')} />} />
+
       <LocalModelsSection
         head={<SectionHead icon="monitor" title={t('localModelsTitle')} hint={t('localModelsHint')} />}
       />
@@ -177,40 +179,14 @@ export function SettingsView() {
             </Field>
           )}
         </div>
-        {settings && (
-          <>
-            <h4>{t('pricing')}</h4>
-            <div className="grid3">
-              {providers?.map((p) => (
-                <Field key={p.id} label={p.label}>
-                  <input
-                    type="number"
-                    step="0.001"
-                    value={settings.pricing[p.id] ?? ''}
-                    onChange={(e) => {
-                      const pricing = { ...settings.pricing };
-                      if (e.target.value === '') delete pricing[p.id];
-                      else pricing[p.id] = Number(e.target.value);
-                      saveSettings({ pricing });
-                    }}
-                  />
-                </Field>
-              ))}
-            </div>
-          </>
-        )}
-        {summary && summary.length > 0 && (
-          <>
-            <h4>{t('usage30')}</h4>
-            <ul className="muted">
-              {summary.map((s) => (
-                <li key={`${s.provider}-${s.model}`}>
-                  {s.provider} · {s.model}: {s.chars.toLocaleString()}
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
+        <div className="callout">
+          <Icon name="chart" size={16} />
+          <span className="grow">{t('pricingMoved')}</span>
+          <button type="button" onClick={() => nav.go({ kind: 'usage' })}>
+            {t('openUsage')}
+            <Icon name="arrow" size={14} />
+          </button>
+        </div>
         {info && (
           <p className="muted small">
             {t('dataFolder')}:{' '}

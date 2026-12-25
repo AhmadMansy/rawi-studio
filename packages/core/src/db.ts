@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { currentHistory } from './history-context.ts';
 import { dataDir } from './paths.ts';
 
 /*
@@ -169,7 +170,156 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX webhook_deliveries_hook ON webhook_deliveries(webhook_id, at);
   `,
+  /*
+   * v8: version history (history.ts; rows are written by the triggers below) with named checkpoints, and what
+   * a request really cost: requests, lines per request, tokens, service tier and price at that time.
+   * No foreign keys on history: rows are written while a project's lines cascade away.
+   */
+  `
+  CREATE TABLE history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rev TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    before TEXT,
+    after TEXT,
+    source TEXT NOT NULL,
+    action TEXT NOT NULL,
+    label TEXT,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX history_project ON history(project_id, id);
+  CREATE INDEX history_rev ON history(rev);
+  CREATE INDEX history_entity ON history(entity_id, id);
+  CREATE TABLE checkpoints (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    history_id INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  ALTER TABLE usage ADD COLUMN requests INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE usage ADD COLUMN lines INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE usage ADD COLUMN input_tokens INTEGER;
+  ALTER TABLE usage ADD COLUMN output_tokens INTEGER;
+  ALTER TABLE usage ADD COLUMN tier TEXT;
+  ALTER TABLE usage ADD COLUMN cost REAL;
+  CREATE INDEX usage_at ON usage(at);
+  `,
+  /*
+   * v9: what the local models work out once and use again: meanings of texts and sounds as vectors (search),
+   * and English versions of sound prompts.
+   */
+  `
+  CREATE TABLE embeddings (
+    model TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    stamp TEXT NOT NULL,
+    vector BLOB NOT NULL,
+    PRIMARY KEY (model, ref)
+  );
+  CREATE TABLE sound_prompts (
+    text TEXT PRIMARY KEY,
+    english TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  `,
 ];
+
+/* ------------------------------------------------------------------- history */
+
+/** What a version of each thing holds. Status, timestamps and the agent switch are not versioned. */
+export const HISTORY_COLUMNS = {
+  line: [
+    'id',
+    'key',
+    'text',
+    'tashkeel',
+    'tashkeel_doc',
+    'character',
+    'style',
+    'notes',
+    'voice',
+    'kind',
+    'start_ms',
+    'end_ms',
+    'section',
+    'sort',
+    'approved_take_id',
+  ],
+  project: ['name', 'language', 'settings'],
+  lexicon: ['id', 'word', 'replacement', 'phoneme', 'note', 'created_at'],
+} as const;
+
+const TAKE_COLUMNS = [
+  'id',
+  'provider',
+  'model',
+  'voice',
+  'settings',
+  'text_used',
+  'hash',
+  'file',
+  'mime',
+  'duration_ms',
+  'chars',
+  'timings',
+  'source',
+  'created_at',
+  'qa',
+];
+
+const json = (ref: string, cols: readonly string[]) =>
+  `json_object(${cols.map((c) => `'${c}', ${ref}${ref ? '.' : ''}${c}`).join(', ')})`;
+const changed = (cols: readonly string[]) => cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ');
+const insert = (project: string, entity: string, id: string, key: string, before: string, after: string) =>
+  `INSERT INTO main.history(rev, project_id, entity, entity_id, key, before, after, source, action, label, at)
+   VALUES (rawi_rev(${project}), ${project}, '${entity}', ${id}, ${key}, ${before}, ${after},
+           rawi_source(), rawi_action(), rawi_label(), CAST(unixepoch('subsec') * 1000 AS INTEGER));`;
+
+/*
+ * TEMP triggers belong to this connection, not to the file: they can call back into this process for the
+ * current revision, and an older Rawi that opens the same database is not affected. A deleted line keeps its
+ * takes in the snapshot, so restoring it brings its audio back. While a project is being deleted its row is
+ * already gone when its lines cascade, so nothing is recorded.
+ */
+function recordHistory(d: DatabaseSync) {
+  d.function('rawi_rev', (p) => currentHistory.rev(String(p)));
+  d.function('rawi_source', () => currentHistory.source());
+  d.function('rawi_action', () => currentHistory.action());
+  d.function('rawi_label', () => currentHistory.label());
+  const { line, project, lexicon } = HISTORY_COLUMNS;
+  const gone = json('OLD', line).replace(
+    /\)$/,
+    `, 'takes', json((SELECT json_group_array(${json('t', TAKE_COLUMNS)}) FROM main.takes t WHERE t.line_id = OLD.id)))`,
+  );
+  d.exec(`
+    CREATE TEMP TRIGGER history_line_add AFTER INSERT ON main.lines BEGIN
+      ${insert('NEW.project_id', 'line', 'NEW.id', 'NEW.key', 'NULL', json('NEW', line))}
+    END;
+    CREATE TEMP TRIGGER history_line_edit AFTER UPDATE ON main.lines WHEN ${changed(line)} BEGIN
+      ${insert('NEW.project_id', 'line', 'NEW.id', 'NEW.key', json('OLD', line), json('NEW', line))}
+    END;
+    CREATE TEMP TRIGGER history_line_remove BEFORE DELETE ON main.lines
+    WHEN EXISTS (SELECT 1 FROM main.projects WHERE id = OLD.project_id) BEGIN
+      ${insert('OLD.project_id', 'line', 'OLD.id', 'OLD.key', gone, 'NULL')}
+    END;
+    CREATE TEMP TRIGGER history_project_edit AFTER UPDATE ON main.projects WHEN ${changed(project)} BEGIN
+      ${insert('NEW.id', 'project', 'NEW.id', 'NEW.name', json('OLD', project), json('NEW', project))}
+    END;
+    CREATE TEMP TRIGGER history_lexicon_add AFTER INSERT ON main.lexicon WHEN NEW.project_id IS NOT NULL BEGIN
+      ${insert('NEW.project_id', 'lexicon', 'NEW.id', 'NEW.word', 'NULL', json('NEW', lexicon))}
+    END;
+    CREATE TEMP TRIGGER history_lexicon_remove BEFORE DELETE ON main.lexicon
+    WHEN OLD.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM main.projects WHERE id = OLD.project_id) BEGIN
+      ${insert('OLD.project_id', 'lexicon', 'OLD.id', 'OLD.word', json('OLD', lexicon), 'NULL')}
+    END;
+  `);
+}
 
 let db: DatabaseSync | null = null;
 
@@ -189,6 +339,7 @@ export function openDb(file = path.join(dataDir(), 'rawi.db')): DatabaseSync {
       throw e;
     }
   }
+  recordHistory(d);
   db = d;
   return d;
 }

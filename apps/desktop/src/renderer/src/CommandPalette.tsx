@@ -66,6 +66,14 @@ export function CommandPalette({
         run: () => nav.go({ kind: 'connect' }),
       },
       {
+        id: 'usage',
+        group: gNav,
+        label: t('navUsage'),
+        icon: 'chart',
+        keywords: 'cost price budget quota requests billing',
+        run: () => nav.go({ kind: 'usage' }),
+      },
+      {
         id: 'settings',
         group: gNav,
         label: t('settings'),
@@ -85,7 +93,7 @@ export function CommandPalette({
             label: t(TAB_META[k].label),
             hint: t(grp.label),
             icon: TAB_META[k].icon,
-            shortcut: mod(tabDigit(k)),
+            shortcut: tabDigit(k) ? mod(tabDigit(k)) : undefined,
             run: () => nav.setTab(k),
           });
     }
@@ -111,6 +119,14 @@ export function CommandPalette({
         run: () => nav.newProject(),
       },
       {
+        id: 'open-file',
+        group: gAct,
+        label: t('bundleOpen'),
+        icon: 'folder',
+        keywords: 'rawi bundle backup',
+        run: () => nav.openProjectFile(),
+      },
+      {
         id: 'import',
         group: gAct,
         label: t('qaImportTitle'),
@@ -123,6 +139,31 @@ export function CommandPalette({
         label: t('qaDubTitle'),
         icon: 'video',
         run: () => nav.pickProject('studio'),
+      },
+      {
+        id: 'sounds',
+        group: gAct,
+        label: t('soundsSuggest'),
+        icon: 'sfx',
+        keywords: 'sfx sound effects music مؤثرات',
+        run: () => nav.pickProject('script'),
+      },
+      {
+        id: 'models',
+        group: gNav,
+        label: t('modelsTitle'),
+        icon: 'bolt',
+        keywords: 'local offline whisper download نماذج',
+        run: () => {
+          nav.go({ kind: 'settings' });
+          // The section appears once its list has loaded.
+          let tries = 0;
+          const timer = setInterval(() => {
+            const el = document.getElementById('audio-models');
+            el?.scrollIntoView();
+            if (el || ++tries > 20) clearInterval(timer);
+          }, 100);
+        },
       },
       {
         id: 'theme',

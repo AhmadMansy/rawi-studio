@@ -1,6 +1,8 @@
 import { createContext, useContext } from 'react';
+import { modelsAr, modelsEn } from './i18n-models.ts';
 import { shellAr, shellEn } from './i18n-shell.ts';
 import { studioAr, studioEn } from './i18n-studio.ts';
+import { versionsAr, versionsEn } from './i18n-versions.ts';
 
 export type Lang = 'ar' | 'en';
 
@@ -212,9 +214,7 @@ const en = {
   usedToday: 'Used today: {all} characters ({mcp} by Claude)',
   generalTitle: 'General',
   concurrency: 'Parallel requests',
-  pricing: 'Price per 1,000 characters (optional, for estimates)',
   dataFolder: 'Data folder',
-  usage30: 'Last 30 days',
   copied: 'Copied',
   copy: 'Copy',
   quranWarning:
@@ -318,7 +318,7 @@ const en = {
   disputedLabel: 'needs a fix',
   waitingLabel: 'waiting',
   reviewHint:
-    'Takes waiting for a decision, doubtful ones first. “Check audio” is free and runs here; “Hear back” sends each take to a speech-to-text service (paid) and compares it with the text.',
+    'Takes waiting for a decision, doubtful ones first. “Check audio” is free and runs here; “Hear back” turns each take into text and compares it with the script: free with Whisper on this computer, paid with an online service.',
   sttEngine: 'Hear back with',
   show: 'Show',
   reviewAll: 'All waiting',
@@ -419,7 +419,7 @@ const en = {
 };
 
 /* Strings are split by area (base here, shell, studio); each file must give both languages. */
-const enAll = { ...en, ...shellEn, ...studioEn };
+const enAll = { ...en, ...shellEn, ...studioEn, ...versionsEn, ...modelsEn };
 export type Key = keyof typeof enAll;
 
 const ar: Record<keyof typeof en, string> = {
@@ -620,9 +620,7 @@ const ar: Record<keyof typeof en, string> = {
   usedToday: 'المستخدم اليوم: {all} حرفًا ({mcp} بواسطة Claude)',
   generalTitle: 'عام',
   concurrency: 'طلبات متوازية',
-  pricing: 'السعر لكل 1000 حرف (اختياري، للتقدير)',
   dataFolder: 'مجلد البيانات',
-  usage30: 'آخر 30 يومًا',
   copied: 'تم النسخ',
   copy: 'نسخ',
   quranWarning:
@@ -723,7 +721,7 @@ const ar: Record<keyof typeof en, string> = {
   disputedLabel: 'تحتاج تصحيحًا',
   waitingLabel: 'بانتظار الأصوات',
   reviewHint:
-    'تسجيلات تنتظر قرارًا، والمشكوك فيها أولًا. «افحص الصوت» مجاني ويعمل على الجهاز؛ «استمع إليها» يرسل كل تسجيل إلى خدمة تحويل الكلام إلى نص (مدفوعة) ويقارنه بالنص.',
+    'تسجيلات تنتظر قرارًا، والمشكوك فيها أولًا. «افحص الصوت» مجاني ويعمل على الجهاز؛ «استمع إليها» يحوّل كل تسجيل إلى نص ويقارنه بالأصل: مجانًا مع Whisper على هذا الجهاز، وبمقابل مع خدمة على الإنترنت.',
   sttEngine: 'استمع بواسطة',
   show: 'اعرض',
   reviewAll: 'كل المنتظر',
@@ -825,7 +823,7 @@ const ar: Record<keyof typeof en, string> = {
 
 export const DICT: Record<Lang, Record<Key, string>> = {
   en: enAll,
-  ar: { ...ar, ...shellAr, ...studioAr },
+  ar: { ...ar, ...shellAr, ...studioAr, ...versionsAr, ...modelsAr },
 };
 
 export type T = (k: Key, vars?: Record<string, string | number>) => string;
@@ -833,7 +831,7 @@ export type T = (k: Key, vars?: Record<string, string | number>) => string;
 export function makeT(lang: Lang): T {
   return (k, vars) => {
     let s = DICT[lang][k] ?? enAll[k];
-    if (vars) for (const [n, v] of Object.entries(vars)) s = s.replaceAll(`{${n}}`, String(v));
+    if (vars) for (const [n, v] of Object.entries(vars)) s = s.replaceAll(`{${n}}`, () => String(v));
     return s;
   };
 }

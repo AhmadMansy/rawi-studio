@@ -1,6 +1,6 @@
-import zlib from 'node:zlib';
 import type { ScriptLine } from './importers.ts';
 import { narrationLines } from './importers.ts';
+import { readZip, type ZipEntry, zipData } from './zip.ts';
 
 /*
  * EPUB → chapters → narration lines, for audiobooks. An EPUB is a zip: META-INF/container.xml names the
@@ -9,49 +9,10 @@ import { narrationLines } from './importers.ts';
  * chapter's first heading as its title. DRM-protected books cannot be read and are reported as such.
  */
 
-interface ZipEntry {
-  name: string;
-  method: number;
-  compressedSize: number;
-  offset: number;
-}
-
-function readZip(buf: Buffer): Map<string, ZipEntry> {
-  // End of central directory: last 22+ bytes, signature 0x06054b50.
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--)
-    if (buf.readUInt32LE(i) === 0x06054b50) {
-      eocd = i;
-      break;
-    }
-  if (eocd < 0) throw new Error('Not a zip/EPUB file.');
-  const count = buf.readUInt16LE(eocd + 10);
-  let p = buf.readUInt32LE(eocd + 16);
-  const out = new Map<string, ZipEntry>();
-  for (let n = 0; n < count; n++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('Damaged zip directory.');
-    const method = buf.readUInt16LE(p + 10);
-    const compressedSize = buf.readUInt32LE(p + 20);
-    const nameLen = buf.readUInt16LE(p + 28);
-    const extraLen = buf.readUInt16LE(p + 30);
-    const commentLen = buf.readUInt16LE(p + 32);
-    const local = buf.readUInt32LE(p + 42);
-    const name = buf.toString('utf8', p + 46, p + 46 + nameLen);
-    // Data starts after the local header, whose name/extra lengths may differ from the central ones.
-    const offset = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-    out.set(name, { name, method, compressedSize, offset });
-    p += 46 + nameLen + extraLen + commentLen;
-  }
-  return out;
-}
-
-function entryText(buf: Buffer, e: ZipEntry | undefined): string {
+const entryText = (buf: Buffer, e: ZipEntry | undefined): string => {
   if (!e) throw new Error('Missing file in the EPUB.');
-  const raw = buf.subarray(e.offset, e.offset + e.compressedSize);
-  if (e.method === 0) return raw.toString('utf8');
-  if (e.method === 8) return zlib.inflateRawSync(raw).toString('utf8');
-  throw new Error(`Unsupported zip compression (${e.method}).`);
-}
+  return zipData(buf, e).toString('utf8');
+};
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 const decodeEntities = (s: string) =>

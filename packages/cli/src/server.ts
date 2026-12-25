@@ -316,13 +316,22 @@ route('POST', '/v1/projects/:p/import', async ({ req, params }) => {
 });
 route('POST', '/v1/projects/:p/estimate', async ({ req, params }) => {
   const e = core.estimate(shared(params[0] as string).id, (await json(req)) as core.SelectOptions);
-  return { toGenerate: e.toGenerate, cached: e.cached, chars: e.chars, byProvider: e.byProvider };
+  return {
+    toGenerate: e.toGenerate,
+    cached: e.cached,
+    chars: e.chars,
+    requests: e.requests,
+    cost: e.cost,
+    byProvider: e.byProvider,
+  };
 });
 route('POST', '/v1/projects/:p/generate', async ({ req, params }) => {
   const b = (await json(req)) as core.SelectOptions & { autoApprove?: boolean };
   const r = await core.generate(shared(params[0] as string).id, { ...b, source: 'api' });
   return {
     chars: r.estimate.chars,
+    requests: r.estimate.requests,
+    cost: r.estimate.cost,
     generated: r.results.filter((x) => x.takeId && !x.cached).length,
     reused: r.results.filter((x) => x.cached).length,
     failed: r.results.filter((x) => x.error).length,
@@ -406,17 +415,113 @@ route('POST', '/v1/projects/:p/check', async ({ req, params }) => {
   const b = (await json(req)) as Omit<core.CheckOptions, 'source'>;
   return core.checkTakes(shared(params[0] as string).id, { ...b, source: 'api' });
 });
+const sharedTake = (id: string) => {
+  const t = core.getTake(id);
+  shared(core.getLine(t.lineId).projectId);
+  return t;
+};
+// Models on this computer: free, nothing is uploaded. Terms are accepted by a person, in the app or the CLI.
+route('GET', '/v1/local-models', () => core.audioModels());
+route('POST', '/v1/projects/:p/best', async ({ req, params }) => {
+  const { keys, approve } = (await json(req)) as { keys?: string[]; approve?: boolean };
+  return core.rankTakes(shared(params[0] as string).id, { keys, approve: approve === true });
+});
+route('POST', '/v1/projects/:p/search', async ({ req, params }) => {
+  const { query, limit } = (await json(req)) as { query?: string; limit?: number };
+  const id = shared(params[0] as string).id;
+  return query ? core.searchLines(id, query, { limit }) : core.similarLines(id, { limit });
+});
+route('POST', '/v1/projects/:p/sounds/suggest', async ({ req, params }) => {
+  const { keys, music } = (await json(req)) as { keys?: string[]; music?: boolean };
+  return core.suggestSounds(shared(params[0] as string).id, { keys, music, source: 'api' });
+});
+route('POST', '/v1/projects/:p/sounds', async ({ req, params }) => {
+  const { ideas } = (await json(req)) as { ideas?: core.SoundIdea[] };
+  if (!Array.isArray(ideas) || !ideas.every((i) => i && typeof i.key === 'string' && typeof i.prompt === 'string'))
+    throw new HttpError(400, 'Give ideas: a list as /sounds/suggest returns it.');
+  return core.addSounds(shared(params[0] as string).id, ideas);
+});
+route('POST', '/v1/sounds/search', async ({ req }) => {
+  const { query, limit } = (await json(req)) as { query?: string; limit?: number };
+  return core.searchSounds(query ?? '', { limit, shared: true, source: 'api' });
+});
+route('POST', '/v1/takes/:id/clean', async ({ req, params }) => {
+  const { strength, approve } = (await json(req)) as { strength?: number; approve?: boolean };
+  return core.denoiseTake(sharedTake(params[0] as string).id, { strength, approve, source: 'api' });
+});
+route('POST', '/v1/takes/:id/convert', async ({ req, params }) => {
+  const b = (await json(req)) as { voice?: string; voiceTakeId?: string; consent?: boolean; approve?: boolean };
+  const t = sharedTake(params[0] as string);
+  if (b.voiceTakeId) sharedTake(b.voiceTakeId);
+  return core.convertVoice({
+    lineId: t.lineId,
+    takeId: t.id,
+    voice: b.voice,
+    voiceTakeId: b.voiceTakeId,
+    consent: b.consent === true,
+    approve: b.approve,
+    source: 'api',
+  });
+});
+route('POST', '/v1/takes/:id/recitation', ({ params }) => core.checkRecitation(sharedTake(params[0] as string).id));
+route('POST', '/v1/takes/:id/dialect', ({ params }) => core.guessDialect(sharedTake(params[0] as string).id));
 route('GET', '/v1/projects/:p/review', ({ params, url }) =>
   core.reviewQueue(
     shared(params[0] as string).id,
     (url.searchParams.get('filter') ?? undefined) as 'all' | 'flagged' | 'unchecked' | undefined,
   ),
 );
+// Version history: revisions, undo and redo, checkpoints.
+route('GET', '/v1/projects/:p/history', ({ params, url }) => {
+  const q = url.searchParams;
+  return core.listRevisions(shared(params[0] as string).id, {
+    limit: Number(q.get('limit') ?? 50),
+    key: q.get('key') ?? undefined,
+    before: q.get('before') ? Number(q.get('before')) : undefined,
+  });
+});
+route('GET', '/v1/projects/:p/history/:rev', ({ params }) =>
+  core.revisionChanges(shared(params[0] as string).id, params[1] as string),
+);
+route('POST', '/v1/projects/:p/undo', async ({ req, params }) => {
+  const id = shared(params[0] as string).id;
+  const { rev } = await json(req);
+  return (rev ? core.undoRevision(id, String(rev)) : core.undoLast(id)) ?? { changed: 0, conflicts: [] };
+});
+route(
+  'POST',
+  '/v1/projects/:p/redo',
+  ({ params }) => core.redoLast(shared(params[0] as string).id) ?? { changed: 0, conflicts: [] },
+);
+route('GET', '/v1/projects/:p/checkpoints', ({ params }) => core.listCheckpoints(shared(params[0] as string).id));
+route('POST', '/v1/projects/:p/checkpoints', async ({ req, params }) =>
+  core.createCheckpoint(shared(params[0] as string).id, String((await json(req)).name ?? '')),
+);
+route('GET', '/v1/projects/:p/checkpoints/:c', ({ params }) => {
+  const id = shared(params[0] as string).id;
+  const c = core.getCheckpoint(id, decodeURIComponent(params[1] as string));
+  return {
+    ...c,
+    keys: core.changedKeysSince(id, c.historyId),
+    changes: core.changesSince(id, c.historyId),
+  };
+});
+route('POST', '/v1/projects/:p/checkpoints/:c/restore', ({ params }) =>
+  core.restoreCheckpoint(shared(params[0] as string).id, decodeURIComponent(params[1] as string)),
+);
+route('POST', '/v1/projects/:p/replace', async ({ req, params }) => {
+  const { apply, ...b } = await json(req);
+  const o = b as unknown as core.ReplaceOptions;
+  if (typeof o.find !== 'string' || typeof o.replace !== 'string') throw new HttpError(400, 'Give find and replace.');
+  const id = shared(params[0] as string).id;
+  return { applied: apply === true, ...(apply === true ? core.replaceInLines(id, o) : core.planReplace(id, o)) };
+});
 route('GET', '/v1/usage', () => ({
   today: core.usageToday(),
   apiToday: core.usageToday('api'),
   mcpToday: core.usageToday('mcp'),
   last30Days: core.usageSummary(30),
+  report: core.usageReport(30, { shared: true }),
 }));
 route('GET', '/v1/webhooks', () => ({ events: core.WEBHOOK_EVENTS, webhooks: core.listWebhooks() }));
 route('POST', '/v1/webhooks', async ({ req }) => {
@@ -522,7 +627,9 @@ export function startServer(o: ServerOptions = {}): Promise<RunningServer> {
         if (req.method !== method) continue;
         const m = url.pathname.match(re);
         if (!m) continue;
-        const out = await h({ req, res, url, params: m.slice(1) });
+        const out = await core.withHistory({ source: 'api', action: 'api' }, async () =>
+          h({ req, res, url, params: m.slice(1) }),
+        );
         if (!res.headersSent) send(res, 200, out ?? { ok: true });
         return;
       }

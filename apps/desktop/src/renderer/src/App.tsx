@@ -12,6 +12,7 @@ import { CommandPalette } from './CommandPalette.tsx';
 import { ConnectView } from './ConnectView.tsx';
 import { CrowdTab } from './CrowdTab.tsx';
 import { ExportTab, ProjectTab } from './ExportTab.tsx';
+import { HistoryTab, UndoButtons } from './HistoryTab.tsx';
 import { Home } from './Home.tsx';
 import { Icon, type IconName, Logo } from './Icons.tsx';
 import { ImportTab } from './ImportTab.tsx';
@@ -38,6 +39,7 @@ import { ShortcutsDialog } from './Shortcuts.tsx';
 import { StudioTab } from './StudioTab.tsx';
 import { TashkeelTab } from './TashkeelTab.tsx';
 import { UpdateNotice } from './Updates.tsx';
+import { UsageView } from './UsageView.tsx';
 import {
   cleanError,
   Field,
@@ -125,12 +127,25 @@ function Shell({ theme, setTheme }: { theme: ThemeChoice; setTheme: (t: ThemeCho
     if (v.kind === 'project') setTab(tb ?? 'script');
   }, []);
 
+  const openProjectFile = useCallback(async () => {
+    try {
+      const r = await api.openBundle();
+      if (!r) return;
+      toast(t('bundleOpened', { name: r.name, l: r.lines, t: r.takes }));
+      reloadProjects();
+      go({ kind: 'project', id: r.id });
+    } catch (e) {
+      toast(cleanError(e), 'error');
+    }
+  }, [go, reloadProjects, t, toast]);
+
   const nav: Nav = useMemo(
     () => ({
       view,
       tab,
       go,
       setTab,
+      openProjectFile,
       newProject: (thenTab) => setCreating({ thenTab }),
       pickProject: (tb) => setPicking(tb),
       openPalette: () => setPalette(true),
@@ -138,7 +153,7 @@ function Shell({ theme, setTheme }: { theme: ThemeChoice; setTheme: (t: ThemeCho
       theme,
       setTheme,
     }),
-    [view, tab, go, theme, setTheme],
+    [view, tab, go, openProjectFile, theme, setTheme],
   );
 
   // Global shortcuts. Plain keys only when the user is not typing.
@@ -240,10 +255,20 @@ function Shell({ theme, setTheme }: { theme: ThemeChoice; setTheme: (t: ThemeCho
                 on={isOn('connect')}
                 onClick={() => go({ kind: 'connect' })}
               />
+              <NavItem icon="chart" label={t('navUsage')} on={isOn('usage')} onClick={() => go({ kind: 'usage' })} />
             </ul>
 
             <div className="nav-head">
-              <span>{t('projects')}</span>
+              <span className="grow">{t('projects')}</span>
+              <button
+                type="button"
+                className="icon-btn ghost sm"
+                onClick={openProjectFile}
+                aria-label={t('bundleOpen')}
+                title={t('bundleOpen')}
+              >
+                <Icon name="folder" size={15} />
+              </button>
               <button
                 type="button"
                 className="icon-btn ghost sm"
@@ -356,6 +381,7 @@ function Shell({ theme, setTheme }: { theme: ThemeChoice; setTheme: (t: ThemeCho
           {view.kind === 'library' && <LibraryView />}
           {view.kind === 'voicelab' && <VoiceLabView />}
           {view.kind === 'connect' && <ConnectView />}
+          {view.kind === 'usage' && <UsageView />}
           {view.kind === 'project' && (
             <ProjectView
               key={view.id}
@@ -552,6 +578,13 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
   const [lines, setLines] = useState<Line[]>([]);
   const [takes, setTakes] = useState<Take[]>([]);
   const reload = useCallback(() => setTick((n) => n + 1), []);
+  // Counts steps back and forward: tabs with their own forms start again from the restored project.
+  const [steps, setSteps] = useState(0);
+  const [version, setVersion] = useState(0);
+  const stepped = useCallback(() => {
+    reload();
+    setSteps((n) => n + 1);
+  }, [reload]);
   const tabRefs = useRef<Partial<Record<ProjectTabId, HTMLButtonElement | null>>>({});
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: tick triggers reload
@@ -560,6 +593,7 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
       setProject(p);
       setLines(l);
       setTakes(tk);
+      setVersion((n) => n + 1);
     });
     onChanged();
   }, [id, tick]);
@@ -635,6 +669,7 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
             )}
           </div>
         </div>
+        <UndoButtons projectId={id} version={version} onChanged={stepped} />
         <div className="project-progress">
           <div className="row">
             <span className="progress-num">
@@ -677,7 +712,7 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
                 className={tab === k ? 'on' : ''}
                 onClick={() => setTab(k)}
                 onKeyDown={onTabKey}
-                title={`${t(TAB_META[k].label)} · ${t(g.label)} (${mod(tabDigit(k))})`}
+                title={`${t(TAB_META[k].label)} · ${t(g.label)}${tabDigit(k) ? ` (${mod(tabDigit(k))})` : ''}`}
               >
                 <Icon name={TAB_META[k].icon} size={15} />
                 <span>{t(TAB_META[k].label)}</span>
@@ -689,8 +724,10 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
 
       <div className="tab-panel" role="tabpanel" id="tab-panel" aria-labelledby={`tab-${tab}`}>
         {tab === 'script' && <ScriptTab project={project} lines={lines} takes={takes} reload={reload} />}
-        {tab === 'tashkeel' && <TashkeelTab project={project} lines={lines} reload={reload} />}
-        {tab === 'voice' && <VoiceTab project={project} characters={characters} onSaved={reload} />}
+        {tab === 'tashkeel' && <TashkeelTab key={steps} project={project} lines={lines} reload={reload} />}
+        {tab === 'voice' && (
+          <VoiceTab key={`${steps}-${project.id}`} project={project} characters={characters} onSaved={reload} />
+        )}
         {tab === 'studio' && <StudioTab project={project} lines={lines} reload={reload} />}
         {tab === 'import' && (
           <ImportTab
@@ -702,10 +739,11 @@ function ProjectView({ id, onChanged, onDeleted }: { id: string; onChanged: () =
           />
         )}
         {tab === 'review' && <ReviewTab project={project} reload={reload} />}
-        {tab === 'lexicon' && <LexiconTab project={project} />}
-        {tab === 'export' && <ExportTab project={project} onSaved={reload} />}
+        {tab === 'lexicon' && <LexiconTab key={steps} project={project} />}
+        {tab === 'export' && <ExportTab key={steps} project={project} onSaved={reload} />}
         {tab === 'crowd' && <CrowdTab project={project} reload={reload} />}
-        {tab === 'project' && <ProjectTab project={project} onSaved={reload} onDeleted={onDeleted} />}
+        {tab === 'project' && <ProjectTab key={steps} project={project} onSaved={reload} onDeleted={onDeleted} />}
+        {tab === 'history' && <HistoryTab project={project} version={version} reload={stepped} />}
       </div>
     </div>
   );

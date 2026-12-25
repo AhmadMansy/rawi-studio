@@ -14,6 +14,7 @@ import {
 } from '../sidecar.ts';
 import { deadline, failure, hasArabic } from './http.ts';
 import type { LocalApp, LocalAppStatus } from './local-app.ts';
+import { longPost } from './long-post.ts';
 import { type AudioInput, type Provider, ProviderError, type SynthResult, type VoiceInfo } from './types.ts';
 
 /*
@@ -30,6 +31,9 @@ import { type AudioInput, type Provider, ProviderError, type SynthResult, type V
  */
 
 const LABEL = 'Local models';
+
+/** The first use of an engine downloads its model (up to several GB). */
+export const SIDECAR_WAIT_MS = 3_600_000;
 
 export const sidecarApp: LocalApp = {
   name: LABEL,
@@ -79,14 +83,19 @@ async function call(p: string, init: RequestInit = {}, timeoutMs = 30_000): Prom
   const t = await target();
   let res: Response;
   try {
-    res = await fetch(`${t.url}${p}`, {
-      ...init,
-      headers: { ...authHeader(t), ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
-      signal: deadline(timeoutMs, init.signal ?? undefined),
-    });
+    const headers = { ...authHeader(t), ...(init.body ? { 'Content-Type': 'application/json' } : {}) };
+    const signal = deadline(timeoutMs, init.signal ?? undefined);
+    // fetch gives up after five minutes without an answer; a model may take longer to download.
+    res =
+      timeoutMs > 300_000 && typeof init.body === 'string'
+        ? await longPost(`${t.url}${p}`, headers, init.body, signal)
+        : await fetch(`${t.url}${p}`, { ...init, headers, signal });
   } catch (e) {
     // Status 0: transient, so the engine retries (and the next call starts the server again).
-    const why = e instanceof Error && e.name === 'TimeoutError' ? 'did not answer in time' : 'is not reachable';
+    const why =
+      e instanceof Error && ['TimeoutError', 'AbortError'].includes(e.name)
+        ? 'did not answer in time'
+        : 'is not reachable';
     throw new ProviderError(`${LABEL}: the local model server ${why} (${t.url}).`, 0);
   }
   if (res.ok) return res;
@@ -158,9 +167,9 @@ export const sidecar: Provider = {
   async listModels() {
     const installed = new Set(installedSidecarEngines());
     const external = Boolean(sidecarTarget() && process.env.RAWI_SIDECAR_URL);
-    return SIDECAR_ENGINES.filter((e) => (external || installed.has(e.id)) && (!e.test || installed.has(e.id))).map(
-      (e) => ({ id: e.id, label: e.label, languages: e.languages, note: e.license }),
-    );
+    return SIDECAR_ENGINES.filter(
+      (e) => (external || installed.has(e.id)) && !e.tool && (!e.test || installed.has(e.id)),
+    ).map((e) => ({ id: e.id, label: e.label, languages: e.languages, note: e.license }));
   },
 
   async listVoices(_key, search) {
@@ -199,7 +208,7 @@ export const sidecar: Provider = {
           tashkeel: engine === 'silma' && hasQuran(req.text) ? false : undefined,
         }),
       },
-      900_000, // the first call loads the model (and may download it); CPU generation is slow
+      SIDECAR_WAIT_MS, // the first call loads the model (and may download it); CPU generation is slow
     );
     const audio = Buffer.from(await res.arrayBuffer());
     if (!audio.length) throw new ProviderError(`${LABEL} returned no audio`, 0);

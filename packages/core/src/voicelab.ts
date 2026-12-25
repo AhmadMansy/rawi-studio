@@ -4,6 +4,7 @@ import path from 'node:path';
 import { processAudio } from './audio.ts';
 import { recordUsage, withProviderKeys } from './engine.ts';
 import { savePreset } from './library.ts';
+import { denoiseFile } from './local-audio.ts';
 import { takesDir } from './paths.ts';
 import { PROVIDERS, provider } from './providers/index.ts';
 import type { AudioInput, VoiceInfo } from './providers/types.ts';
@@ -148,6 +149,8 @@ export interface CloneInput {
   files: (string | AudioInput)[];
   language?: string;
   removeNoise?: boolean;
+  /** Clean the recordings on this computer before they are used (local model `denoise`). */
+  cleanFirst?: boolean;
   /** What is said in the recordings (optional; used by providers that take a reference text). */
   transcript?: string;
   /** Required: the speaker agreed to have their voice cloned for this use. */
@@ -168,7 +171,7 @@ export async function cloneVoice(providerId: string, input: CloneInput, source: 
   if (!input.name.trim()) throw new Error('Give the new voice a name.');
   if (!input.files.length) throw new Error('Add at least one recording.');
   const files: AudioInput[] = [];
-  for (const f of input.files) files.push(await asCloneSample(f));
+  for (const f of input.files) files.push(await asCloneSample(f, input.cleanFirst));
   const size = files.reduce((n, f) => n + f.data.length, 0);
   if (size > 100 * 1024 * 1024) throw new Error('Recordings are too large (over 100 MB together).');
   const voice = await withProviderKeys(prov.id, 'clone', (key) =>
@@ -196,17 +199,18 @@ export async function cloneVoice(providerId: string, input: CloneInput, source: 
  * A sample as the provider wants it: a path is read; browser recordings (WebM/Opus) are converted to
  * 44.1 kHz mono WAV, which every cloning API accepts.
  */
-async function asCloneSample(f: string | AudioInput): Promise<AudioInput> {
+async function asCloneSample(f: string | AudioInput, clean = false): Promise<AudioInput> {
   if (typeof f === 'string') {
     const ext = path.extname(f).toLowerCase();
     if (!MIME[ext]) throw new Error(`Unsupported audio file ${path.basename(f)}`);
     f = { data: fs.readFileSync(f), mime: MIME[ext] as string, name: path.basename(f) };
   }
-  if (f.mime !== 'audio/webm' && f.mime !== 'audio/ogg') return f;
+  if (!clean && f.mime !== 'audio/webm' && f.mime !== 'audio/ogg') return f;
   const tmp = path.join(os.tmpdir(), `rawi-clone-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   try {
     fs.writeFileSync(`${tmp}.in`, f.data);
-    await processAudio(`${tmp}.in`, `${tmp}.wav`, { format: 'wav', mono: true, sampleRate: 44100 });
+    if (clean) await denoiseFile(`${tmp}.in`, `${tmp}.wav`);
+    else await processAudio(`${tmp}.in`, `${tmp}.wav`, { format: 'wav', mono: true, sampleRate: 44100 });
     return { data: fs.readFileSync(`${tmp}.wav`), mime: 'audio/wav', name: `${f.name.replace(/\.[^.]+$/, '')}.wav` };
   } finally {
     fs.rmSync(`${tmp}.in`, { force: true });

@@ -161,6 +161,25 @@ curl -s "${H[@]}" -X POST $API/projects/my-app/generate -d '{"onlyMissing":true}
 curl -s "${H[@]}" -X POST $API/projects/my-app/export -d '{"preset":"web","dir":"public/audio/voice"}'
 ```
 
+Edits over the API are versioned like any other. Name a checkpoint at each release, and next time ask which
+lines changed since (`keys`):
+
+```sh
+curl -s "${H[@]}" -X POST $API/projects/my-app/checkpoints -d '{"name":"1.4.0"}'
+curl -s "${H[@]}" $API/projects/my-app/checkpoints/1.4.0
+curl -s "${H[@]}" -X POST $API/projects/my-app/undo -d '{}'
+```
+
+The models on this computer (Settings → Models on this computer) work over the API too, free: hear every take back,
+approve the best ones, find a sound, clean a take:
+
+```sh
+curl -s "${H[@]}" $API/local-models
+curl -s "${H[@]}" -X POST $API/projects/my-app/best -d '{"approve":true}'
+curl -s "${H[@]}" -X POST $API/sounds/search -d '{"query":"heavy wooden door closing"}'
+curl -s "${H[@]}" -X POST $API/takes/$TAKE/clean -d '{}'
+```
+
 Without the app running, `pnpm rawi serve` starts the same API from a terminal or a CI machine
 (`RAWI_API_TOKEN` sets the token, `RAWI_DATA_DIR` the data folder).
 
@@ -209,6 +228,10 @@ Codex, Gemini CLI, Zed, Cline, LM Studio, Goose, Continue, Junie, opencode, Kiro
   (prompt `dub_video`)
 - "Turn `~/Books/tales.epub` into an audiobook with chapters." (prompt `narrate_book`)
 - "Add UI sounds and a calm menu music loop to the kids-game project." (prompt `sound_design`)
+
+- "Read the kids-game script, suggest the sound effects it needs, add the ones I pick and make three versions of each."
+- "Check every take with the free local engine, then approve the best take of each line."
+- "Make a checkpoint, then rename the Rabbit to Hare in every line and show me what changed."
 
 Agents can only see projects with the agent switch on (Project tab), and paid work is capped per call
 and per day (Settings).

@@ -12,6 +12,8 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         [mod('K'), t('paletteTitle')],
         [mod('N'), t('newProject')],
         [mod(','), t('settings')],
+        [mod('Z'), t('undo')],
+        [mod('Shift+Z'), t('redo')],
         ['?', t('shortcutsTitle')],
         ['/', t('scFocusSearch')],
         ['Esc', t('scClose')],
@@ -19,7 +21,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     },
     {
       title: t('scProjectTabs'),
-      items: TAB_ORDER.map((k) => [mod(tabDigit(k)), t(TAB_META[k].label)]),
+      items: TAB_ORDER.filter(tabDigit).map((k) => [mod(tabDigit(k)), t(TAB_META[k].label)]),
     },
     {
       title: t('scLists'),

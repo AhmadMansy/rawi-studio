@@ -181,6 +181,8 @@ export const shellEn = {
   sidecarLanguages: '{n} languages',
   sidecarLicense_chatterbox: 'MIT (code and weights); output carries an inaudible Perth watermark',
   sidecarLicense_kokoro: 'Apache-2.0 (code and weights)',
+  sidecarLicense_dialect: 'Apache-2.0 (weights)',
+  sidecarSummary_dialect: 'Guesses which Arabic a take sounds like. A hint, not a verdict.',
   sidecarLicense_silma:
     "Apache-2.0 weights, MIT code; the built-in voice is SILMA's reference voice for commercial use",
   sidecarSummary_silma:
@@ -378,6 +380,8 @@ export const shellAr: Record<keyof typeof shellEn, string> = {
   sidecarLanguages: '{n} لغة',
   sidecarLicense_chatterbox: 'MIT (الشيفرة والأوزان)؛ وفي كل مخرج علامة Perth مائية لا تُسمع',
   sidecarLicense_kokoro: 'Apache-2.0 (الشيفرة والأوزان)',
+  sidecarLicense_dialect: 'Apache-2.0 (الأوزان)',
+  sidecarSummary_dialect: 'يخمّن أي لهجة عربية يشبهها التسجيل. تلميح لا حكم.',
   sidecarLicense_silma: 'الأوزان Apache-2.0 والشيفرة MIT؛ والصوت الجاهز هو صوت SILMA المرجعي المأذون باستخدامه تجاريًا',
   sidecarSummary_silma:
     'من SILMA AI. العربية الفصحى والإنجليزية، ويُشكّل بنفسه النص غير المشكول، ويستنسخ صوتًا من عيّنة مدتها 3 إلى 8 ثوانٍ مع نصّها.',

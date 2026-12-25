@@ -125,6 +125,8 @@ export interface SoundRequest {
   durationSeconds?: number;
   loop?: boolean;
   promptInfluence?: number;
+  /** The same seed and prompt give the same sound, where the provider supports it. */
+  seed?: number;
   /** Music: no vocals. */
   instrumental?: boolean;
   /** Aborted when the user stops the job: pass it to the request (`deadline` in http.ts). */
@@ -140,9 +142,13 @@ export interface SynthRequest {
   settings?: VoiceSettings;
   /** Words to say exactly as written in IPA. Only for providers with the 'phonemes' capability. */
   phonemes?: Phoneme[];
+  /** flex: cheaper and slower processing, where the provider sells it (Provider.billing.flex). */
+  tier?: ServiceTier;
   /** Aborted when the user stops the job: pass it to the request (`deadline` in http.ts). */
   signal?: AbortSignal;
 }
+
+export type ServiceTier = 'standard' | 'flex';
 
 export interface Phoneme {
   word: string;
@@ -163,6 +169,40 @@ export interface SynthResult {
   model: string;
   timings?: WordTiming[];
   chars: number;
+  /** What the provider says it counted, for providers that bill by token. */
+  tokens?: { input: number; output: number };
+  /** The tier that really served the request (it may not be the one asked for). */
+  tier?: ServiceTier;
+}
+
+/** Prices in USD per million tokens. */
+export interface TokenPrice {
+  input: number;
+  output: number;
+}
+
+/** How a provider counts and charges, as far as its docs say. Settings can override the price. */
+export interface ProviderBilling {
+  /**
+   * What the bill counts. characters: splitting a script into more requests costs the same. tokens: the
+   * same, apart from the style text sent again each time. requests: every request costs, however short.
+   */
+  unit: 'characters' | 'tokens' | 'requests' | 'free';
+  /** Requests are also limited (per day or minute), so fewer requests go further even at the same price. */
+  requestQuota?: boolean;
+  /** Time zone in which the daily request quota resets. */
+  quotaZone?: string;
+  /** List price of a model on a date, when it is known. */
+  price?(model: string, tier: ServiceTier, at: Date): TokenPrice | null;
+  /** Audio tokens per second of output. */
+  audioTokensPerSecond?: number;
+  /** Models that can run on the flex tier. */
+  flex?(model: string): boolean;
+  /**
+   * Text to put between lines that share a request so that a clear pause is heard there. `style` is
+   * added to the delivery direction. Default: a blank line.
+   */
+  lineBreak?(model: string): { text: string; style?: string };
 }
 
 export interface UsageInfo {
@@ -187,6 +227,8 @@ export interface Provider {
   envVar?: string;
   /** Where to create a key. */
   keyUrl?: string;
+  /** How it charges; without it, by the character. */
+  billing?: ProviderBilling;
   /** Names accepted by settings.emotion. */
   emotions?: string[];
   /** For engines that are a separate app on this computer: detect, start, install. */
@@ -222,6 +264,8 @@ export interface ProviderAbout {
   /** Default models for sound effects and music, when the provider has them. */
   sfxModel?: string;
   musicModel?: string;
+  /** Sound prompts are only understood in English. */
+  englishPrompts?: boolean;
   /** Endpoint the adapter talks to, for providers whose address is configurable. */
   configurableEndpoint?: boolean;
 }

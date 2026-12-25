@@ -47,6 +47,8 @@ export interface SidecarEngineInfo {
   module?: string;
   /** Check the install with `rawi_sidecar.py --check <id>` (the engine needs the script's shims to import). */
   scriptCheck?: boolean;
+  /** Not a voice: a helper for takes (hidden from the voice models). */
+  tool?: boolean;
   /** Test engine: hidden in the app. */
   test?: boolean;
 }
@@ -122,6 +124,23 @@ export const SIDECAR_ENGINES: SidecarEngineInfo[] = [
     size: '≈ 1.5 GB',
     requirements: 'requirements-kokoro.txt',
     module: 'kokoro',
+  },
+  {
+    id: 'dialect',
+    label: 'Arabic dialect check',
+    summary:
+      'HuBERT classifier. Guesses which Arabic a take sounds like (MSA and 17 countries). A hint, not a verdict.',
+    languages: ['ar'],
+    arabic: true,
+    clone: false,
+    // Its base, facebook/hubert-base-ls960, is Apache-2.0 too. Classifiers built on Meta's MMS are CC BY-NC.
+    license: 'Apache-2.0 (weights: IbrahimAmin/hubert-arabic-spoken-dialect-classifier, checked 2026-12-25)',
+    commercial: true,
+    docs: 'https://huggingface.co/IbrahimAmin/hubert-arabic-spoken-dialect-classifier',
+    size: '≈ 1.5 GB',
+    requirements: 'requirements-dialect.txt',
+    module: 'transformers',
+    tool: true,
   },
   {
     id: 'dummy',

@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { NeedsModels, useAudioModels } from './AudioModels.tsx';
 import { api, EXPORT_PRESETS, type ExportPresetId, type ExportProfile, type Project } from './api.ts';
+import { Icon } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
-import { cleanError, Field, useToast } from './ui.tsx';
+import { cleanError, Field, Segmented, useToast } from './ui.tsx';
 
 const PRESETS: ExportPresetId[] = ['web', 'mobile', 'unity', 'godot', 'master'];
 const FORMATS: [ExportProfile['format'], string][] = [
@@ -25,6 +27,23 @@ export function ExportTab({ project, onSaved }: { project: Project; onSaved: () 
   const save = async () => {
     await api.updateProject(project.id, { export: p });
     onSaved();
+  };
+
+  const { ready, reload } = useAudioModels();
+  const [wantMark, setWantMark] = useState(false);
+  const checkMark = async () => {
+    if (!ready('watermark')) return setWantMark(true);
+    const [file] = await api.pickFile('audio');
+    if (!file) return;
+    try {
+      const r = await api.whoseSound(file);
+      toast(
+        r.marked ? t('watermarkFound', { p: r.projects.join(', ') || t('watermarkUnknown') }) : t('watermarkNone'),
+        'info',
+      );
+    } catch (e) {
+      toast(cleanError(e), 'error');
+    }
   };
 
   const run = async () => {
@@ -120,7 +139,8 @@ export function ExportTab({ project, onSaved }: { project: Project; onSaved: () 
             </select>
           </Field>
         </div>
-        <div className="row">
+        {(p.watermark || wantMark) && <NeedsModels ids={['watermark']} why={t('needsModelFirst')} onReady={reload} />}
+        <div className="row wrap">
           <label className="check">
             <input type="checkbox" checked={Boolean(p.mono)} onChange={(e) => set({ mono: e.target.checked })} />
             {t('mono')}
@@ -133,6 +153,17 @@ export function ExportTab({ project, onSaved }: { project: Project; onSaved: () 
             />
             {t('trimSilence')}
           </label>
+          <label className="check" title={t('watermarkHint')}>
+            <input
+              type="checkbox"
+              checked={Boolean(p.watermark)}
+              onChange={(e) => set({ watermark: e.target.checked })}
+            />
+            {t('watermarkExport')}
+          </label>
+          <button type="button" className="link" onClick={checkMark}>
+            {t('watermarkCheck')}
+          </button>
         </div>
         <div className="grid3">
           <Field label={t('manifest')}>
@@ -209,6 +240,7 @@ export function ProjectTab({
   const [name, setName] = useState(project.name);
   const [language, setLanguage] = useState(project.language);
   const [mcp, setMcp] = useState(project.mcpEnabled);
+  const [takes, setTakes] = useState<'approved' | 'all' | 'none'>('approved');
   const [group, setGroup] = useState(project.settings.group ?? '');
   return (
     <div className="tab-body">
@@ -243,6 +275,33 @@ export function ProjectTab({
             }}
           >
             {t('save')}
+          </button>
+        </div>
+      </section>
+      <section className="card">
+        <h3>{t('bundleTitle')}</h3>
+        <p className="muted small">{t('bundleHint')}</p>
+        <div className="row wrap">
+          <Segmented
+            label={t('bundleTakes')}
+            value={takes}
+            onChange={setTakes}
+            options={(['approved', 'all', 'none'] as const).map((v) => ({ value: v, label: t(`bundle_${v}`) }))}
+          />
+          <span className="grow" />
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const r = await api.saveBundle(project.id, takes);
+                if (r) toast(t('bundleSaved', { l: r.lines, t: r.takes, mb: (r.bytes / 1e6).toFixed(1) }));
+              } catch (e) {
+                toast(cleanError(e), 'error');
+              }
+            }}
+          >
+            <Icon name="export" size={15} />
+            {t('bundleSave')}
           </button>
         </div>
       </section>

@@ -4,6 +4,7 @@ import { api, type Project, type QaFlag, takeUrl, type WordTiming } from './api.
 import { Icon } from './Icons.tsx';
 import { type Key, useI18n } from './i18n.ts';
 import { SpliceWords } from './SpliceWords.tsx';
+import { Recitation } from './TakeTools.tsx';
 import { cleanError, Field, useLoad, useToast } from './ui.tsx';
 
 type Item = Awaited<ReturnType<typeof api.reviewQueue>>[number];
@@ -23,8 +24,14 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
   const [approving, setApproving] = useState(false);
   const engine = engines?.find((e) => e.id === engineId);
 
+  // Free on this computer first, when its model is here.
   useEffect(() => {
-    if (engine) setModel((m) => (engine.models.some((x) => x.id === m) ? m : engine.defaultModel));
+    if (engines?.some((e) => e.local && e.ready.length)) setEngineId('local');
+  }, [engines]);
+  useEffect(() => {
+    if (!engine) return;
+    const usable = engine.ready.includes(engine.defaultModel) ? engine.defaultModel : engine.ready[0];
+    setModel((m) => (engine.models.some((x) => x.id === m) ? m : (usable ?? engine.defaultModel)));
   }, [engine]);
   useEffect(() => {
     if (queue && !queue.some((x) => x.lineId === selected)) setSelected(queue[0]?.lineId ?? null);
@@ -80,6 +87,22 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
     setApproving(false);
     refresh();
   };
+  const pickBest = async () => {
+    if (!confirm(t('bestTakesConfirm'))) return;
+    const id = `check:${Date.now()}`;
+    setJob({ id, done: 0, total: 0 });
+    try {
+      // Hearing every take back only when that is free.
+      const free = engine?.local && engine.ready.includes(model);
+      await api.checkTakes(id, project.id, { which: 'all', ...(free ? { stt: { engine: engineId, model } } : {}) });
+      const r = await api.rankTakes(project.id, { approve: true });
+      toast(t('bestTakesDone', { n: r.filter((x) => x.approved).length }));
+    } catch (e) {
+      toast(cleanError(e), 'error');
+    }
+    setJob(null);
+    refresh();
+  };
   const heardSeconds = (queue ?? []).reduce((a, x) => a + (x.take.durationMs ?? 0) / 1000, 0);
 
   return (
@@ -102,6 +125,7 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
               {engine?.models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
+                  {engine.ready.includes(m.id) ? '' : ` (${t('sttLocalMissing')})`}
                   {m.note ? ` · ${m.note}` : ''}
                 </option>
               ))}
@@ -123,6 +147,9 @@ export function ReviewTab({ project, reload }: { project: Project; reload: () =>
           <span className="grow" />
           <button type="button" disabled={!clean.length || approving || Boolean(job)} onClick={approveClean}>
             {t('approveClean', { n: clean.length })}
+          </button>
+          <button type="button" disabled={!queue?.length || Boolean(job)} onClick={pickBest}>
+            {t('bestTakes')}
           </button>
           {job ? (
             <progress value={job.done} max={job.total || 1} />
@@ -310,6 +337,17 @@ function ReviewItem({
           {qa.audio.lettersPerSecond} letters/s
         </p>
       )}
+      {(qa?.natural !== undefined || qa?.voiceLikeness !== undefined) && (
+        <p className="small muted">
+          {[
+            qa.natural !== undefined ? t('natural', { v: qa.natural.toFixed(1) }) : '',
+            qa.voiceLikeness !== undefined ? t('likeness', { v: Math.round(qa.voiceLikeness * 100) }) : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
+      {qa?.recitation && <Recitation doubts={qa.recitation.doubts} />}
       <div className="row wrap review-actions">
         <button type="button" onClick={() => onMove(-1)} title="K">
           {t('previous')}
@@ -334,6 +372,8 @@ function ReviewItem({
 }
 
 function flagValues(item: Item, f: QaFlag): Record<string, string | number> {
+  if (f === 'otherVoice') return { v: Math.round((item.take.qa?.voiceLikeness ?? 0) * 100) };
+  if (f === 'recitation') return { v: item.take.qa?.recitation?.doubts.length ?? 0 };
   const a = item.take.qa?.audio;
   if (!a) return {};
   const v: Partial<Record<QaFlag, number>> = {

@@ -4,12 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { durationMs, extOf, processAudio } from './audio.ts';
+import { groupItems, splitBatch } from './batch.ts';
+import { costOf, countsRequests, logUsage, monthCost, roundUsd, speechSeconds } from './billing.ts';
 import { openDb } from './db.ts';
 import { type FieldMapping, type ImportFormat, parseScript, type ScriptLine } from './importers.ts';
+import { detectWatermark, watermarkFile } from './local-audio.ts';
+import { modelReady, requireModel } from './models.ts';
 import { takesDir } from './paths.ts';
 import { KEY_SERVICES, keyOwner, ProviderError, provider } from './providers/index.ts';
-import type { WordTiming } from './providers/types.ts';
+import type { ServiceTier, WordTiming } from './providers/types.ts';
 import { activeKeys, clearKeyHealth, keyHealth, keySecret, listKeys, markKey, restingUntil } from './secrets.ts';
+import { englishPrompt } from './sounds.ts';
 import type {
   ExportProfile,
   Line,
@@ -37,6 +42,21 @@ export interface AppSettings {
   'mcp.maxCharsPerDay': number;
   /** Optional price per 1,000 characters, per provider, to turn characters into money. */
   pricing: Record<string, number>;
+  /** Price per request, per provider, for services that charge that way (some gateways and resellers). */
+  'pricing.perRequest': Record<string, number>;
+  /** Requests a provider allows per day, when the user knows it: shown before generating and in Usage. */
+  'quota.requestsPerDay': Record<string, number>;
+  /**
+   * Several lines in one request. auto: where the provider charges for or limits requests. on: always.
+   * Lines that share a voice are read with pauses between them and cut into one take each.
+   */
+  'batch.mode': 'auto' | 'on' | 'off';
+  'batch.maxLines': number;
+  'batch.maxChars': number;
+  /** Use a provider's cheaper, slower tier when it has one (Gemini flex: half price, takes minutes). */
+  'generate.economy': boolean;
+  /** Stop agents and the API, and warn in the app, when a month's estimated cost would pass this. 0 = off. */
+  'budget.monthlyUsd': number;
   concurrency: number;
   uiLanguage: 'ar' | 'en';
   /** A transcript that matches less of the script than this (0–1) is flagged. */
@@ -50,6 +70,8 @@ export interface AppSettings {
   'api.enabled': boolean;
   'api.port': number;
   'api.allowedOrigins': string[];
+  /** The user's own sound libraries, searched by description next to the projects' sounds. */
+  'sounds.folders': string[];
   /** Appearance: follow the system, or force light / dark. */
   theme: 'system' | 'light' | 'dark';
   /** Hide the getting-started checklist once the user closes it. */
@@ -68,6 +90,13 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   'mcp.maxCharsPerCall': 6000,
   'mcp.maxCharsPerDay': 40000,
   pricing: {},
+  'pricing.perRequest': {},
+  'quota.requestsPerDay': {},
+  'batch.mode': 'auto',
+  'batch.maxLines': 10,
+  'batch.maxChars': 1200,
+  'generate.economy': false,
+  'budget.monthlyUsd': 0,
   concurrency: 3,
   uiLanguage: 'ar',
   'qa.minScore': 0.85,
@@ -77,6 +106,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   'api.enabled': false,
   'api.port': 3917,
   'api.allowedOrigins': [],
+  'sounds.folders': [],
   theme: 'system',
   'ui.onboardingDone': false,
   updates: { auto: true, channel: 'stable' },
@@ -237,6 +267,7 @@ export function updateProject(idOrName: string, patch: ProjectPatch): Project {
 export function deleteProject(idOrName: string): void {
   const p = getProject(idOrName);
   db().prepare('DELETE FROM projects WHERE id = ?').run(p.id);
+  db().prepare('DELETE FROM history WHERE project_id = ?').run(p.id);
   fs.rmSync(takesDir(p.id), { recursive: true, force: true });
 }
 
@@ -446,6 +477,26 @@ export function upsertLines(
   return { added, updated, unchanged };
 }
 
+/** Put lines right after another one, keeping the rest where they are. */
+export function placeAfter(projectId: string, moves: { key: string; after: string }[]): void {
+  const p = getProject(projectId);
+  const groups = new Map<string, string[]>();
+  for (const m of moves) groups.set(m.after, [...(groups.get(m.after) ?? []), m.key]);
+  const set = db().prepare('UPDATE lines SET sort = ?, updated_at = ? WHERE project_id = ? AND key = ?');
+  for (const [after, keys] of groups) {
+    const lines = getLines(p.id).filter((l) => !keys.includes(l.key));
+    const at = lines.findIndex((l) => l.key === after);
+    if (at < 0) continue;
+    const from = (lines[at] as Line).sort;
+    const to = lines[at + 1]?.sort ?? from + 1;
+    // Fractions between two neighbours: no other line has to change (and none shows up in the history).
+    keys.forEach((k, i) => {
+      set.run(from + ((to - from) * (i + 1)) / (keys.length + 1), now(), p.id, k);
+    });
+  }
+  touch(p.id);
+}
+
 export function deleteLines(projectId: string, keys: string[]): number {
   const p = getProject(projectId);
   let n = 0;
@@ -512,10 +563,15 @@ export function addLexiconEntry(e: {
       'INSERT INTO lexicon(id, project_id, word, replacement, phoneme, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
     .run(uid(), e.projectId ?? null, e.word.trim(), e.replacement?.trim() ?? '', phoneme, e.note ?? null, now());
+  if (e.projectId) touch(e.projectId);
 }
 
 export function deleteLexiconEntry(id: string): void {
+  const r = db().prepare('SELECT project_id AS p FROM lexicon WHERE id = ?').get(id) as
+    | { p: string | null }
+    | undefined;
   db().prepare('DELETE FROM lexicon WHERE id = ?').run(id);
+  if (r?.p) touch(r.p);
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -632,10 +688,22 @@ export const SOUND_DEFAULTS: Record<Exclude<LineKind, 'speech'>, Voicing> = {
   music: { provider: 'elevenlabs', model: '', voice: '' },
 };
 
+/** Without an ElevenLabs key, the models on this computer make sounds when they are downloaded. */
+export function soundDefault(kind: Exclude<LineKind, 'speech'>): Voicing {
+  const own = kind === 'music' ? modelReady('music') : modelReady('sfx') || modelReady('sfx-lite');
+  if (own && !activeKeys('elevenlabs').length)
+    return {
+      provider: 'local-sounds',
+      model: kind === 'music' ? 'music' : modelReady('sfx') ? 'sfx' : 'sfx-lite',
+      voice: '',
+    };
+  return SOUND_DEFAULTS[kind];
+}
+
 export function resolveVoicing(project: Project, line: Line, override?: Partial<Voicing>): Voicing {
   if (line.kind && line.kind !== 'speech') {
     // Sound lines: the project's generator for that kind ← line override ← one-run override. No cast.
-    const base = { ...SOUND_DEFAULTS[line.kind], ...(project.settings[line.kind] ?? {}) };
+    const base = { ...soundDefault(line.kind), ...(project.settings[line.kind] ?? {}) };
     const v: Voicing = { ...base, ...(line.voice ?? {}), ...(override ?? {}) };
     v.settings = { ...(base.settings ?? {}), ...(line.voice?.settings ?? {}), ...(override?.settings ?? {}) };
     if (!v.model) {
@@ -723,7 +791,12 @@ export interface Estimate {
   toGenerate: number;
   cached: number;
   chars: number;
-  byProvider: Record<string, { chars: number; cost: number | null }>;
+  /** Requests that will be sent, and the lines each one makes. */
+  requests: number;
+  batches: PlanItem[][];
+  /** Estimated cost in USD; null when a provider's price is not known. */
+  cost: number | null;
+  byProvider: Record<string, { chars: number; requests: number; cost: number | null }>;
 }
 
 export interface SelectOptions {
@@ -733,6 +806,12 @@ export interface SelectOptions {
   override?: Partial<Voicing>;
   /** Ignore the cache and pay for a new take even when one with the same inputs exists. */
   force?: boolean;
+  /** Put lines with the same voice in one request (default: Settings, batch.mode). */
+  batch?: 'auto' | 'on' | 'off';
+  /** Cheaper, slower tier where there is one (default: Settings, generate.economy). */
+  economy?: boolean;
+  /** Make several new takes of each line at once (1–8), each different, to pick from. */
+  variations?: number;
 }
 
 function selectLines(projectId: string, keys?: string[], onlyMissing?: boolean): Line[] {
@@ -747,10 +826,26 @@ function selectLines(projectId: string, keys?: string[], onlyMissing?: boolean):
   return lines.filter((l) => (l.tashkeel || l.text).trim());
 }
 
+/** The same line several times over, with a seed of its own each time where the provider takes one. */
+function variationsOf(i: PlanItem, copies: number): PlanItem[] {
+  let seeded = false;
+  try {
+    seeded = provider(i.voicing.provider).capabilities.includes('seed');
+  } catch {
+    /* unknown provider: reported when generating */
+  }
+  return Array.from({ length: copies }, () => {
+    const voicing = seeded
+      ? { ...i.voicing, settings: { ...i.voicing.settings, seed: crypto.randomInt(1, 2 ** 31) } }
+      : i.voicing;
+    return { ...i, voicing, hash: hashOf(voicing, i.text, i.phonemes, i.kind), cachedTakeId: null };
+  });
+}
+
 export function estimate(projectId: string, opts: SelectOptions = {}): Estimate {
   const p = getProject(projectId);
-  const pricing = getAppSettings().pricing;
-  const items: PlanItem[] = selectLines(p.id, opts.keys, opts.onlyMissing).map((line) => {
+  const s = getAppSettings();
+  const planned: PlanItem[] = selectLines(p.id, opts.keys, opts.onlyMissing).map((line) => {
     // A one-run voice override is for speech; it would make no sense for a sound effect.
     const voicing = resolveVoicing(p, line, line.kind === 'speech' ? opts.override : undefined);
     const source = line.kind === 'speech' ? line.tashkeel || line.text : line.text;
@@ -773,19 +868,72 @@ export function estimate(projectId: string, opts: SelectOptions = {}): Estimate 
       chars: text.length,
     };
   });
+  const copies = Math.max(1, Math.min(8, Math.round(opts.variations ?? 1)));
+  const items = copies > 1 ? planned.flatMap((i) => variationsOf(i, copies)) : planned;
+  const mode = opts.batch ?? s['batch.mode'];
+  const shares = new Map<string, boolean>();
+  const batches = groupItems(
+    items.filter((i) => !i.cachedTakeId),
+    {
+      maxLines: Math.max(1, s['batch.maxLines']),
+      maxChars: s['batch.maxChars'],
+      chars: (i) => i.chars,
+      group: (i) => {
+        const id = i.voicing.provider;
+        if (!shares.has(id)) shares.set(id, mode === 'on' || (mode === 'auto' && countsRequests(id)));
+        return i.kind === 'speech' && shares.get(id) && copies === 1 ? hashOf(i.voicing, '') : null;
+      },
+    },
+  );
   const byProvider: Estimate['byProvider'] = {};
+  const seconds = new Map<string, (text: string) => number>();
   let chars = 0;
-  for (const it of items) {
-    if (it.cachedTakeId) continue;
-    chars += it.chars;
-    byProvider[it.voicing.provider] ??= { chars: 0, cost: null };
-    const b = byProvider[it.voicing.provider] as { chars: number; cost: number | null };
-    b.chars += it.chars;
-    const price = pricing[it.voicing.provider];
-    b.cost = price !== undefined ? Math.round((b.chars / 1000) * price * 10000) / 10000 : null;
+  for (const list of batches) {
+    const v = (list[0] as PlanItem).voicing;
+    const n = list.reduce((t, i) => t + i.chars, 0);
+    if (!seconds.has(v.provider)) seconds.set(v.provider, speechSeconds(v.provider));
+    const secondsOf = seconds.get(v.provider) as (text: string) => number;
+    const cost = costOf({
+      provider: v.provider,
+      model: v.model,
+      chars: n,
+      requests: 1,
+      tier: tierFor(v, opts.economy ?? s['generate.economy']),
+      // The pause between two lines of a request is audio too.
+      seconds: list.reduce((t, i) => t + secondsOf(i.text), 0) + (list.length - 1) * 1.2,
+    });
+    chars += n;
+    byProvider[v.provider] ??= { chars: 0, requests: 0, cost: 0 };
+    const e = byProvider[v.provider] as Estimate['byProvider'][string];
+    e.chars += n;
+    e.requests++;
+    e.cost = cost === null || e.cost === null ? null : e.cost + cost;
+  }
+  let cost: number | null = 0;
+  for (const e of Object.values(byProvider)) {
+    if (e.cost !== null) e.cost = roundUsd(e.cost);
+    cost = cost === null || e.cost === null ? null : roundUsd(cost + e.cost);
   }
   const toGenerate = items.filter((i) => !i.cachedTakeId).length;
-  return { items, toGenerate, cached: items.length - toGenerate, chars, byProvider };
+  return {
+    items,
+    toGenerate,
+    cached: items.length - toGenerate,
+    chars,
+    requests: batches.length,
+    batches,
+    cost,
+    byProvider,
+  };
+}
+
+/** The tier a voice runs on: flex only when asked for and sold for that model. */
+function tierFor(v: Voicing, economy: boolean): ServiceTier {
+  try {
+    return economy && provider(v.provider).billing?.flex?.(v.model) ? 'flex' : 'standard';
+  } catch {
+    return 'standard';
+  }
 }
 
 export function usageToday(source?: Source): number {
@@ -812,6 +960,8 @@ export interface GenerateResult {
   cached?: boolean;
   model?: string;
   durationMs?: number | null;
+  /** How many lines shared the request that made it, when more than one. */
+  sharedBy?: number;
   error?: string;
 }
 
@@ -864,8 +1014,10 @@ async function synthWithFallback(
   phonemes?: Phonemes,
   kind: LineKind = 'speech',
   signal?: AbortSignal,
+  economy = false,
 ) {
   const prov = provider(v.provider);
+  let flexFailed = false;
   if (kind !== 'speech') {
     const fn = kind === 'sfx' ? prov.soundEffect : prov.music;
     if (!fn)
@@ -873,6 +1025,8 @@ async function synthWithFallback(
         `${prov.label} cannot make ${kind === 'sfx' ? 'sound effects' : 'music'}. Pick another generator in the Voice tab.`,
       );
   }
+  // Some sound models only understand English: an Arabic prompt is translated once and remembered.
+  const prompt = kind !== 'speech' && prov.about?.englishPrompts ? await englishPrompt(text) : text;
   const keys = activeKeys(prov.id);
   if (!keys.length) throw new Error(`No API key for ${prov.label}. Add one in Settings → Providers.`);
   const first = lastModelThatWorked.get(`${v.provider}:${v.model}`) ?? v.model;
@@ -888,6 +1042,7 @@ async function synthWithFallback(
           continue;
         }
         for (let attempt = 0; ; attempt++) {
+          const tier = tierFor({ ...v, model }, economy && !flexFailed);
           try {
             const s = v.settings ?? {};
             const call =
@@ -899,14 +1054,16 @@ async function synthWithFallback(
                     style: v.style || undefined,
                     settings: v.settings,
                     ...(phonemes?.length ? { phonemes } : {}),
+                    ...(tier === 'flex' ? { tier } : {}),
                     signal,
                   })
                 : (kind === 'sfx' ? prov.soundEffect : prov.music)?.call(prov, k.value, {
-                    prompt: text,
+                    prompt,
                     model: model || undefined,
                     durationSeconds: s.durationSeconds,
                     loop: s.loop,
                     promptInfluence: s.promptInfluence,
+                    seed: s.seed,
                     signal,
                   });
             const r = call && (await untilAborted(call, signal));
@@ -917,6 +1074,12 @@ async function synthWithFallback(
             if (signal?.aborted) throw e;
             lastErr = e;
             const f = classifyFailure(e);
+            // The cheap tier is full, or not sold to this key: use the normal one instead of failing.
+            if (tier === 'flex' && (f.kind === 'request' || (f.kind === 'transient' && attempt >= 1))) {
+              flexFailed = true;
+              attempt = -1;
+              continue;
+            }
             if (f.kind === 'request') {
               // An unknown or retired model: try the next one in the chain.
               if (e instanceof ProviderError && e.status === 404 && models.length > 1) continue nextModel;
@@ -1017,27 +1180,59 @@ export async function generate(
   const p = getProject(projectId);
   const source = opts.source ?? 'ui';
   const est = estimate(p.id, opts);
-  guardRemote(p, source, est.chars);
+  guardRemote(p, source, est.chars, est.cost ?? 0);
+  const economy = opts.economy ?? getAppSettings()['generate.economy'];
   const results: GenerateResult[] = [];
-  const queue = [...est.items];
-  let done = 0;
+  const total = est.items.length;
+  const report = (r: GenerateResult) => {
+    results.push(r);
+    opts.onProgress?.(results.length, total, r);
+  };
+  const finish = (r: GenerateResult) => {
+    if (opts.autoApprove && r.takeId) approveTake(r.takeId);
+    report(r);
+  };
+  const fail = (it: PlanItem, e: unknown) => {
+    db().prepare("UPDATE lines SET status = 'failed', updated_at = ? WHERE id = ?").run(now(), it.lineId);
+    report({ key: it.key, error: errText(e) });
+  };
+  for (const it of est.items) if (it.cachedTakeId) finish({ key: it.key, takeId: it.cachedTakeId, cached: true });
+
+  // Voices whose shared audio could not be cut: after two, the rest go one by one instead of paying twice.
+  const uncut = new Map<string, number>();
+  const queue = [...est.batches];
   const worker = async () => {
-    for (let it = queue.shift(); it; it = queue.shift()) {
+    for (let list = queue.shift(); list; list = queue.shift()) {
       if (opts.signal?.aborted) break;
-      let r: GenerateResult;
-      try {
-        r = it.cachedTakeId
-          ? { key: it.key, takeId: it.cachedTakeId, cached: true }
-          : await generateOne(p, it, source, opts.signal);
-        if (opts.autoApprove && r.takeId) approveTake(r.takeId);
-      } catch (e) {
-        // Stopped by the user: the line did not fail, it stays as it was.
-        if (opts.signal?.aborted) break;
-        db().prepare("UPDATE lines SET status = 'failed', updated_at = ? WHERE id = ?").run(now(), it.lineId);
-        r = { key: it.key, error: e instanceof Error ? e.message : String(e) };
+      const v = (list[0] as PlanItem).voicing;
+      const voice = `${v.provider}/${v.model}/${v.voice}`;
+      if (list.length > 1 && (uncut.get(voice) ?? 0) < 2) {
+        try {
+          const made = await generateTogether(p, list, source, economy, opts.signal);
+          if (made) {
+            for (const r of made) finish(r);
+            continue;
+          }
+          uncut.set(voice, (uncut.get(voice) ?? 0) + 1);
+        } catch (e) {
+          if (opts.signal?.aborted) break;
+          // Only trouble with this text may go away line by line; a spent quota or a bad key would not.
+          if (!(e instanceof ProviderError) || e.quota || e.auth || e.scope || e.status >= 500) {
+            for (const it of list) fail(it, e);
+            continue;
+          }
+        }
       }
-      results.push(r);
-      opts.onProgress?.(++done, est.items.length, r);
+      for (const it of list) {
+        if (opts.signal?.aborted) break;
+        try {
+          finish(await generateOne(p, it, source, economy, opts.signal));
+        } catch (e) {
+          // Stopped by the user: the line did not fail, it stays as it was.
+          if (opts.signal?.aborted) break;
+          fail(it, e);
+        }
+      }
     }
   };
   const n = Math.max(1, Math.min(getAppSettings().concurrency, 8));
@@ -1059,7 +1254,7 @@ export async function generate(
  * Generation asked for by an agent (MCP) or another program (HTTP API) is capped per call and per day,
  * and only touches projects shared with them. The app and the CLI are the user at the keyboard.
  */
-export function guardRemote(p: Project, source: Source, chars: number): void {
+export function guardRemote(p: Project, source: Source, chars: number, cost = 0): void {
   if (source !== 'mcp' && source !== 'api') return;
   const label = source === 'mcp' ? 'MCP' : 'API';
   if (!p.mcpEnabled)
@@ -1073,46 +1268,173 @@ export function guardRemote(p: Project, source: Source, chars: number): void {
     );
   if (usageToday(source) + chars > perDay)
     throw new Error(`The daily ${label} limit (${perDay} characters) would be exceeded. Raise it in Settings.`);
+  guardBudget(source, cost);
 }
 
-async function generateOne(p: Project, it: PlanItem, source: Source, signal?: AbortSignal): Promise<GenerateResult> {
-  const r = await synthWithFallback(it.voicing, it.text, it.phonemes, it.kind, signal);
-  const id = uid();
-  const file = path.join(takesDir(p.id), `${id}.${r.ext}`);
-  fs.writeFileSync(file, r.audio);
-  const dur = await durationMs(file);
-  const v = it.voicing;
-  db()
-    .prepare(
-      `INSERT INTO takes(id, line_id, provider, model, voice, settings, text_used, hash, file, mime, duration_ms, chars, timings, source, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      id,
-      it.lineId,
-      v.provider,
-      r.model,
-      v.voice,
-      JSON.stringify({ style: v.style, ...v.settings }),
-      it.text,
-      it.hash,
-      file,
-      r.mime,
-      dur,
-      r.chars,
-      r.timings ? JSON.stringify(r.timings) : null,
-      source,
-      now(),
+/** Agents and the API stop at the monthly budget; the user at the keyboard is only warned. */
+function guardBudget(source: Source, cost: number): void {
+  const budget = getAppSettings()['budget.monthlyUsd'];
+  if (!budget || cost <= 0 || (source !== 'mcp' && source !== 'api')) return;
+  const spent = monthCost();
+  if (spent + cost > budget)
+    throw new Error(
+      `This would pass the monthly budget: about $${spent.toFixed(2)} spent, $${cost.toFixed(2)} more, budget $${budget}. The user can raise it in the app (Usage & cost).`,
     );
-  db()
-    .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(v.provider, r.model, r.chars, source, p.id, r.keyId, now());
-  db()
-    .prepare(
-      "UPDATE lines SET status = CASE WHEN status = 'approved' THEN 'approved' ELSE 'generated' END, updated_at = ? WHERE id = ?",
-    )
-    .run(now(), it.lineId);
-  return { key: it.key, takeId: id, model: r.model, durationMs: dur };
+}
+
+/** Store generated audio as a take of a line. */
+function saveTake(
+  p: Project,
+  it: PlanItem,
+  source: Source,
+  t: {
+    audio: Buffer;
+    ext: string;
+    mime: string;
+    model: string;
+    chars: number;
+    timings?: WordTiming[];
+    /** Read from the file when missing. */
+    durationMs?: number;
+    settings?: Record<string, unknown>;
+  },
+): Promise<GenerateResult> | GenerateResult {
+  const id = uid();
+  const file = path.join(takesDir(p.id), `${id}.${t.ext}`);
+  fs.writeFileSync(file, t.audio);
+  const v = it.voicing;
+  const store = (dur: number | null): GenerateResult => {
+    db()
+      .prepare(
+        `INSERT INTO takes(id, line_id, provider, model, voice, settings, text_used, hash, file, mime, duration_ms, chars, timings, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        it.lineId,
+        v.provider,
+        t.model,
+        v.voice,
+        JSON.stringify({ style: v.style, ...v.settings, ...t.settings }),
+        it.text,
+        it.hash,
+        file,
+        t.mime,
+        dur,
+        t.chars,
+        t.timings ? JSON.stringify(t.timings) : null,
+        source,
+        now(),
+      );
+    db()
+      .prepare(
+        "UPDATE lines SET status = CASE WHEN status = 'approved' THEN 'approved' ELSE 'generated' END, updated_at = ? WHERE id = ?",
+      )
+      .run(now(), it.lineId);
+    return { key: it.key, takeId: id, model: t.model, durationMs: dur };
+  };
+  return t.durationMs === undefined ? durationMs(file).then(store) : store(t.durationMs);
+}
+
+async function generateOne(
+  p: Project,
+  it: PlanItem,
+  source: Source,
+  economy: boolean,
+  signal?: AbortSignal,
+): Promise<GenerateResult> {
+  const r = await synthWithFallback(it.voicing, it.text, it.phonemes, it.kind, signal, economy);
+  const out = await saveTake(p, it, source, r);
+  logUsage({
+    provider: it.voicing.provider,
+    model: r.model,
+    chars: r.chars,
+    source,
+    projectId: p.id,
+    keyId: r.keyId,
+    tokens: r.tokens,
+    tier: r.tier,
+    durationMs: out.durationMs,
+  });
+  return out;
+}
+
+/**
+ * Lines with one voice in a single request, cut into one take each. Null when the audio came back but could
+ * not be cut with confidence (the request is still recorded: it was paid for).
+ */
+async function generateTogether(
+  p: Project,
+  list: PlanItem[],
+  source: Source,
+  economy: boolean,
+  signal?: AbortSignal,
+): Promise<GenerateResult[] | null> {
+  const v = (list[0] as PlanItem).voicing;
+  const gap = provider(v.provider).billing?.lineBreak?.(v.model) ?? { text: '\n\n' };
+  const style = [v.style, 'style' in gap ? gap.style : ''].filter(Boolean).join('. ');
+  const phonemes = [...new Map(list.flatMap((i) => i.phonemes ?? []).map((x) => [x.word, x])).values()];
+  const r = await synthWithFallback(
+    { ...v, style },
+    list.map((i) => i.text).join(gap.text),
+    phonemes,
+    'speech',
+    signal,
+    economy,
+  );
+  const texts = list.map((i) => i.text);
+  const clips = await splitBatch(r, texts).catch(() => null);
+  logUsage({
+    provider: v.provider,
+    model: r.model,
+    chars: r.chars,
+    source,
+    projectId: p.id,
+    keyId: r.keyId,
+    lines: clips ? list.length : 0,
+    tokens: r.tokens,
+    tier: r.tier,
+    durationMs: clips?.reduce((t, c) => t + c.durationMs, 0),
+  });
+  if (!clips) return null;
+  const id = uid();
+  const out: GenerateResult[] = [];
+  for (const [i, it] of list.entries()) {
+    const c = clips[i] as (typeof clips)[number];
+    const made = await saveTake(p, it, source, {
+      audio: c.wav,
+      ext: 'wav',
+      mime: 'audio/wav',
+      model: r.model,
+      chars: it.chars,
+      timings: c.timings,
+      durationMs: c.durationMs,
+      settings: { batch: { id, index: i, size: list.length } },
+    });
+    out.push({ ...made, sharedBy: list.length });
+  }
+  return out;
+}
+
+/** Usage of audio made outside a project's lines. */
+async function logSpeech(
+  v: Voicing,
+  r: Awaited<ReturnType<typeof synthWithFallback>>,
+  file: string,
+  source: Source,
+  projectId: string | null,
+) {
+  logUsage({
+    provider: v.provider,
+    model: r.model,
+    chars: r.chars,
+    source,
+    projectId,
+    keyId: r.keyId,
+    tokens: r.tokens,
+    tier: r.tier,
+    durationMs: r.tokens ? null : await durationMs(file),
+  });
 }
 
 /**
@@ -1136,9 +1458,7 @@ export async function previewVoice(
   const r = await synthWithFallback(v, s.text, s.phonemes);
   const file = `${base}.${r.ext}`;
   fs.writeFileSync(file, r.audio);
-  db()
-    .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(v.provider, r.model, r.chars, 'ui', projectId ?? null, r.keyId, now());
+  await logSpeech(v, r, file, 'ui', projectId ?? null);
   return { file, mime: r.mime, cached: false };
 }
 
@@ -1163,9 +1483,7 @@ export async function previewSound(
   const r = await synthWithFallback(v, text, undefined, kind);
   const file = `${base}.${r.ext}`;
   fs.writeFileSync(file, r.audio);
-  db()
-    .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(v.provider, r.model, r.chars, 'ui', null, r.keyId, now());
+  await logSpeech(v, r, file, 'ui', null);
   return { file, mime: r.mime, cached: false };
 }
 
@@ -1253,6 +1571,8 @@ export async function exportProject(
     const name = prof.pattern.replaceAll('{key}', line.key).replaceAll('{ext}', extOf(prof.format));
     jobs.push({ line, take, name, out: path.join(prof.dir, name) });
   }
+  const mark = prof.watermark ? projectMark(p.id) : null;
+  if (mark !== null) requireModel('watermark');
   // ffmpeg runs are independent: process several at once, keep the manifest in line order.
   const manifest: Record<string, unknown>[] = new Array(jobs.length);
   let next = 0;
@@ -1260,7 +1580,24 @@ export async function exportProject(
     for (let i = next++; i < jobs.length; i = next++) {
       const { line, take, name, out } = jobs[i] as (typeof jobs)[number];
       fs.mkdirSync(path.dirname(out), { recursive: true });
-      await processAudio(take.file, out, prof);
+      if (mark === null) await processAudio(take.file, out, prof);
+      else {
+        // Marked last, on the finished sound, so trimming and levelling do not touch the mark.
+        const tmp = path.join(os.tmpdir(), `rawi-export-${id8()}`);
+        try {
+          await processAudio(take.file, `${tmp}.wav`, { ...prof, format: 'wav', bitrateKbps: undefined });
+          await watermarkFile(`${tmp}.wav`, `${tmp}-m.wav`, mark);
+          await processAudio(`${tmp}-m.wav`, out, {
+            format: prof.format,
+            bitrateKbps: prof.bitrateKbps,
+            sampleRate: prof.sampleRate,
+            mono: prof.mono,
+          });
+        } finally {
+          fs.rmSync(`${tmp}.wav`, { force: true });
+          fs.rmSync(`${tmp}-m.wav`, { force: true });
+        }
+      }
       manifest[i] = {
         key: line.key,
         file: name,
@@ -1310,6 +1647,27 @@ export async function exportProject(
   return { dir: prof.dir, written, skipped, manifest: manifestPath };
 }
 
+const id8 = () => crypto.randomBytes(6).toString('hex');
+
+/** The number a project's watermark carries (16 bits, from its id), to match a found clip with a project. */
+export const projectMark = (projectId: string): number =>
+  crypto.createHash('sha256').update(projectId).digest().readUInt16BE(0);
+
+/** Look for a Rawi watermark in a file, and for the projects whose number it carries. */
+export async function whoseSound(
+  file: string,
+  o: { shared?: boolean } = {},
+): Promise<{ marked: boolean; share: number; projects: string[] }> {
+  if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
+  const r = await detectWatermark(file);
+  const projects = r.marked
+    ? listProjects()
+        .filter((p) => projectMark(p.id) === r.payload && (!o.shared || p.mcpEnabled))
+        .map((p) => p.name)
+    : [];
+  return { marked: r.marked, share: r.share, projects };
+}
+
 /* ----------------------------------------------------------- recorded takes */
 
 const MIME_OF: Record<string, string> = {
@@ -1320,6 +1678,8 @@ const MIME_OF: Record<string, string> = {
   webm: 'audio/webm',
   m4a: 'audio/mp4',
   flac: 'audio/flac',
+  aif: 'audio/aiff',
+  aiff: 'audio/aiff',
 };
 
 /**
@@ -1352,7 +1712,7 @@ export async function addAudioTake(
   fs.writeFileSync(raw, audio);
   // Browsers record WebM/Opus; convert to a plain WAV that ffmpeg, editors and engines all accept.
   let file = raw;
-  if (ext === 'webm' || ext === 'opus') {
+  if (ext === 'webm' || ext === 'opus' || ext === 'aif' || ext === 'aiff') {
     file = path.join(dir, `${id}.wav`);
     await processAudio(raw, file, { format: 'wav', mono: true, sampleRate: 48000 });
     fs.rmSync(raw, { force: true });
@@ -1422,6 +1782,16 @@ export async function speak(
     if (t.length > perCall) throw new Error(`Text is ${t.length} characters; the limit per call is ${perCall}.`);
     if (usageToday(source) + t.length > perDay)
       throw new Error(`The daily limit (${perDay} characters) would be exceeded.`);
+    guardBudget(
+      source,
+      costOf({
+        provider: v.provider,
+        model: v.model,
+        chars: t.length,
+        requests: 1,
+        seconds: speechSeconds(v.provider)(t),
+      }) ?? 0,
+    );
   }
   const s = opts.projectId ? spoken(getProject(opts.projectId).id, t, v) : { text: t, phonemes: [] };
   const base = path.join(takesDir('_previews'), hashOf(v, s.text, s.phonemes));
@@ -1431,9 +1801,7 @@ export async function speak(
   const r = await synthWithFallback(v, s.text, s.phonemes);
   const file = `${base}.${r.ext}`;
   fs.writeFileSync(file, r.audio);
-  db()
-    .prepare('INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(v.provider, r.model, r.chars, source, opts.projectId ?? null, r.keyId, now());
+  await logSpeech(v, r, file, source, opts.projectId ?? null);
   return { file, mime: r.mime, cached: false, chars: r.chars };
 }
 
@@ -1476,9 +1844,5 @@ export function recordUsage(u: {
   source: Source;
   projectId?: string | null;
 }): void {
-  db()
-    .prepare(
-      'INSERT INTO usage(provider, model, chars, source, project_id, key_id, at) VALUES (?, ?, ?, ?, ?, NULL, ?)',
-    )
-    .run(u.provider, u.model ?? null, u.chars, u.source, u.projectId ?? null, now());
+  logUsage(u);
 }

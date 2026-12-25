@@ -53,6 +53,13 @@ Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar
 - **Fix single words**: when a take is right except for a word or two, take those words from another
   take of the line. Rawi cuts in the pauses, matches the loudness and blends the joins (a new take; the
   originals stay).
+- **Version history**: every edit by you or an agent is recorded, with undo and redo, word-by-word
+  differences, versions of each line, and named checkpoints to compare with or go back to.
+- **Know and lower the cost**: requests and estimated cost before generating, a usage page and a monthly
+  budget. Several lines can share one request (cut back into one take per line) where requests are
+  limited or charged, and Gemini 3.8 voices can use the half-price Flex tier.
+- **Find and replace** across the script, with or without Arabic diacritics, and **project files**
+  (`.rawi`) to back up a project with its audio or move it to another computer.
 - **Pronunciation lexicon** applied before any provider, per project or global.
 - **Export presets**: Web app (MP3 + `window.VOICES` list), Mobile app (M4A), Unity (WAV),
   Godot (Ogg Vorbis), Master (lossless WAV). Silence trim, loudness normalisation and a JSON
@@ -60,7 +67,14 @@ Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar
 - **Arabic first**: RTL interface in Arabic and English, tashkeel field per line, and a caution on
   text that looks like Quran (never auto-diacritized).
 - **Sound effects and music** as lines of a project (the text is the prompt), generated, reviewed and
-  exported with the voice-over.
+  exported with the voice-over. Free on your computer with Stable Audio 3 Small, or with ElevenLabs. Rawi can read
+  the script and suggest the sounds it needs, make several versions to choose from, make loops without a seam, and
+  find sounds in your own folders when you describe them.
+- **Free helpers on your computer** (Settings → Models on this computer; nothing is uploaded): Whisper to hear takes
+  back and to turn videos into timed lines, noise removal, removing the voices from a video and keeping its music, telling
+  speakers apart, a warning when a take is in the wrong voice, the best take of each line, search by meaning, a hidden
+  watermark, and a check that points at Quran words to listen to again (never a verdict on the recitation).
+- **Act it yourself**: record a line your way and give the performance to a cloned voice (Chatterbox, local).
 - **Voice lab**: design a voice from a description, clone one from recordings (with the speaker's
   consent), and try sound effects and music. New voices go to the voice library.
 - **Translate and voice**: a paired project in another language with the same keys, so the same app
@@ -96,6 +110,10 @@ Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar
     <td><img src="docs/screenshots/settings.png" alt="Settings with theme, language and provider keys" /><br /><sub><b>Settings</b>: several keys per provider with automatic failover.</sub></td>
     <td><img src="docs/screenshots/home-ar-light.png" alt="The home screen in Arabic with the light theme" /><br /><sub>Arabic first: a right-to-left interface, in light and dark.</sub></td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/models.png" alt="Settings section with free models to download: transcription, checks, cleaning and sounds" /><br /><sub><b>Models on this computer</b>: free transcription, checks, cleaning and sound effects.</sub></td>
+    <td><img src="docs/screenshots/generate.png" alt="Dialog before generating: requests, estimated cost, shared requests and number of takes" /><br /><sub><b>Before generating</b>: requests, cost, shared requests and several takes at once.</sub></td>
+  </tr>
 </table>
 
 ## Providers
@@ -114,11 +132,12 @@ Plan: [docs/PLAN.md](docs/PLAN.md) · الخطة: [docs/PLAN.ar.md](docs/PLAN.ar
 | Voxarium          | none (local)                                  | The offline [Voxarium](https://github.com/AhmadMansy/voxarium) app. Rawi detects it and offers to start it, or to download it when it is missing                                                                                          |
 | Local models      | none (local)                                  | Open models run by Rawi in its own Python environment (Settings → Local models): Chatterbox Multilingual (Arabic + 22 languages, voice cloning, MIT) and Kokoro (English and more, Apache-2.0). Free and offline after the first download |
 | VoiceStudio       | none (local)                                  | The local [VoiceStudio](https://voicestudio.sh) app on port 3900 (`RAWI_VOICESTUDIO_URL` to change): speech, cloning, design                                                                                                              |
+| Local sounds      | none (local)                                  | Sound effects and music by Stable Audio 3 Small, inside Rawi. Powered by Stability AI: free under 1M US dollars of yearly revenue, with terms you accept before the download                                                              |
 | OpenAI-compatible | `https://host:port/v1` or `…/v1\|apiKey`      | Any server with `/audio/speech`: Kokoro-FastAPI, LocalAI, Speaches, a proxy…                                                                                                                                                              |
 | Deepgram          | API key                                       | Aura-2 and Flux voices (no Arabic)                                                                                                                                                                                                        |
 | Inworld           | API key (Basic)                               | TTS-2, word timings, Arabic                                                                                                                                                                                                               |
 
-Voice design, cloning, sound effects and music: ElevenLabs (all four), MiniMax and Fish (design,
+Voice design, cloning, sound effects and music: ElevenLabs (all four), Local sounds (sound effects, music), MiniMax and Fish (design,
 clone), Cartesia (clone), VoiceStudio (design, clone).
 
 Adding a provider is one file: see `packages/core/src/providers/` and `CLAUDE.md`.
@@ -189,7 +208,10 @@ approval, export, QA, translation or assembly finishes.
 rawi projects | create <name> | import <project> <file> | import-audio <project> <dir>
 rawi lines <project> [--status draft,failed]
 rawi estimate <project> [--keys a,b] [--missing]
-rawi generate <project> [--keys a,b] [--missing] [--force] [--approve]
+rawi generate <project> [--keys a,b] [--missing] [--force] [--approve] [--batch auto|on|off] [--economy]
+rawi history <project> [--key k] | undo <project> [rev] | redo <project>
+rawi checkpoint <project> [add|compare|restore|delete <name>]
+rawi replace <project> <find> <with> [--whole] [--apply] | bundle save <project> <file> | bundle open <file>
 rawi export <project> [--dir <folder>]
 rawi takes <project> <key> | splice <project> <key> <from> <to> [--donor take]   fix words from another take
 rawi voices <provider> [search] | usage | mcp | serve [--port 3917] | api token [--rotate]
@@ -202,6 +224,11 @@ rawi speak "text" [--voice "Narrator"] | design <provider> "description" | clone
 rawi webhook list | add <url> [--events a,b] | test <id> | remove <id>
 rawi local [status|start|download]          Voxarium: check, start, or fetch its installer
 rawi sidecar status | install chatterbox|kokoro | start | stop   local models (Python, offline)
+rawi models [download <id> [--accept] | remove <id>]     free models inside Rawi (Whisper, noise removal, sounds…)
+rawi sounds suggest <project> | search "description" | use <project> <key> <file> | folder add <dir>
+rawi best <project> [--approve] | clean <take> | recite <project> | dialect <take>
+rawi convert <project> <key> --voice <clone-id> [--file me.wav]     your performance in a cloned voice
+rawi find <project> "meaning" | similar <project> | watermark <file> | background <project> <video>
 rawi key add <provider> [--label x] | key list | key test <provider> [id] | key remove <id>
 ```
 

@@ -3,11 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { durationMs, extOf, ffmpegPath } from './audio.ts';
+import { decodeFloat, durationMs, extOf, ffmpegPath } from './audio.ts';
 import { openDb } from './db.ts';
 import { getAppSettings, getLines, getProject, getTake, listTakes, updateProject, upsertLines } from './engine.ts';
+import { diarize, type SpeakerTurn, separateVoice } from './local-audio.ts';
+import { localStt } from './local-stt.ts';
+import { requireModel } from './models.ts';
+import { takesDir } from './paths.ts';
 import type { WordTiming } from './providers/types.ts';
-import { sttEngine } from './stt.ts';
+import { activeKeys } from './secrets.ts';
+import { freeStt, sttEngine } from './stt.ts';
 import { withKeys } from './tashkeel.ts';
 import type { AssembleProfile, Line, Source, Take } from './types.ts';
 import { emit } from './webhooks.ts';
@@ -265,6 +270,12 @@ export interface TranscribeOptions {
   prefix?: string;
   /** Use this recording as the background of the timeline (dubbing). Default true for video files. */
   useAsBed?: boolean;
+  /** Take the voices out of that background, keeping music and effects (local model `separate`). */
+  removeVoices?: boolean;
+  /** Tell speakers apart (local model `diarize`): each gets a character; a number when you know how many. */
+  speakers?: boolean | number;
+  signal?: AbortSignal;
+  onProgress?: (step: 'listen' | 'speakers' | 'voices', share: number) => void;
   source?: Source;
 }
 
@@ -273,8 +284,11 @@ export function segmentWords(
   words: WordTiming[],
   pauseMs = 700,
   maxLineMs = 12_000,
-): { text: string; startMs: number; endMs: number }[] {
-  const out: { text: string; startMs: number; endMs: number }[] = [];
+  /** Who says each word; a line never holds two speakers. */
+  speakers?: number[],
+): { text: string; startMs: number; endMs: number; speaker?: number }[] {
+  const out: { text: string; startMs: number; endMs: number; speaker?: number }[] = [];
+  let who: number | undefined;
   let cur: WordTiming[] = [];
   const flush = () => {
     if (!cur.length) return;
@@ -286,22 +300,56 @@ export function segmentWords(
         .trim(),
       startMs: Math.round((cur[0] as WordTiming).start * 1000),
       endMs: Math.round((cur.at(-1) as WordTiming).end * 1000),
+      ...(who !== undefined ? { speaker: who } : {}),
     });
     cur = [];
   };
-  for (const w of words) {
+  for (const [i, w] of words.entries()) {
     const prev = cur.at(-1);
-    if (prev) {
+    if (prev && speakers && speakers[i] !== who) flush();
+    else if (prev) {
       const pause = (w.start - prev.end) * 1000;
       const len = (prev.end - (cur[0] as WordTiming).start) * 1000;
       const sentenceEnd = /[.!?؟…]["'»”)]*$/.test(prev.word);
       if (pause >= pauseMs || len >= maxLineMs || (sentenceEnd && len >= 2000)) flush();
     }
+    who = speakers?.[i];
     cur.push(w);
   }
   flush();
   return out.filter((s) => s.text);
 }
+
+/**
+ * Who says each word: the turn that covers most of it, else the nearest one. A single word between two words of
+ * another speaker is more likely an error than a turn.
+ */
+export function speakersOfWords(words: WordTiming[], turns: SpeakerTurn[]): number[] {
+  const who = words.map((w) => {
+    let best = 0;
+    let most = Number.NEGATIVE_INFINITY;
+    for (const t of turns) {
+      const shared = Math.min(w.end, t.end) - Math.max(w.start, t.start);
+      if (shared > most) {
+        most = shared;
+        best = t.speaker;
+      }
+    }
+    return best;
+  });
+  for (let i = 1; i + 1 < who.length; i++)
+    if (who[i] !== who[i - 1] && who[i - 1] === who[i + 1]) {
+      const gap = (words[i] as WordTiming).start - (words[i - 1] as WordTiming).end;
+      if (gap < 0.25) who[i] = who[i - 1] as number;
+    }
+  return who;
+}
+
+/** Whisper on this computer when it is there and no ElevenLabs key is, else ElevenLabs. */
+export const defaultStt = (): string =>
+  !activeKeys('elevenlabs').length && localStt.models.some((m) => m.words && localStt.ready?.(m.id))
+    ? 'local'
+    : 'elevenlabs';
 
 const VIDEO = /\.(mp4|mov|mkv|webm|avi|m4v)$/i;
 
@@ -314,11 +362,20 @@ export async function transcribeToLines(
   projectId: string,
   file: string,
   o: TranscribeOptions = {},
-): Promise<{ lines: number; added: number; updated: number; seconds: number; engine: string; model: string }> {
+): Promise<{
+  lines: number;
+  speakers: number;
+  added: number;
+  updated: number;
+  seconds: number;
+  engine: string;
+  model: string;
+}> {
   const p = getProject(projectId);
   if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
-  const stt = sttEngine(o.engine ?? 'elevenlabs');
-  const model = o.model ?? stt.models.find((m) => m.words)?.id ?? stt.defaultModel;
+  const stt = sttEngine(o.engine ?? defaultStt());
+  const ready = stt.models.find((m) => m.words && (stt.ready?.(m.id) ?? false))?.id;
+  const model = o.model ?? ready ?? stt.models.find((m) => m.words)?.id ?? stt.defaultModel;
   if (!stt.models.find((m) => m.id === model)?.words)
     throw new Error(
       `${stt.label} ${model} gives no word timings; pick a model that does (${
@@ -328,12 +385,15 @@ export async function transcribeToLines(
           .join(', ') || 'none'
       }).`,
     );
+  // Ask for missing models before anything is uploaded or paid for.
+  if (o.speakers) requireModel('diarize', 'speaker');
+  if (o.removeVoices) requireModel('separate');
   const seconds = ((await durationMs(file)) ?? 0) / 1000;
   const source = o.source ?? 'ui';
   if (source === 'mcp' || source === 'api') {
     if (!p.mcpEnabled) throw new Error(`Project "${p.name}" is not shared with agents and the API.`);
     const limit = getAppSettings()['mcp.maxSttSecondsPerCall'];
-    if (seconds > limit)
+    if (!freeStt(stt) && seconds > limit)
       throw new Error(`The file is ${Math.round(seconds)} s; the limit per call is ${limit} s (Settings).`);
   }
   const tmp = path.join(os.tmpdir(), `rawi-stt-${process.pid}-${Date.now()}.mp3`);
@@ -366,13 +426,26 @@ export async function transcribeToLines(
     const r = await withKeys(stt, model, (key) =>
       stt.transcribe(key, model, { data, mime: 'audio/mpeg', name: 'audio.mp3' }, language),
     );
-    openDb()
-      .prepare(
-        'INSERT INTO usage(provider, model, chars, source, project_id, at, seconds) VALUES (?, ?, 0, ?, ?, ?, ?)',
-      )
-      .run(stt.keyProvider, model, source, p.id, Date.now(), seconds);
+    if (!freeStt(stt))
+      openDb()
+        .prepare(
+          'INSERT INTO usage(provider, model, chars, source, project_id, at, seconds) VALUES (?, ?, 0, ?, ?, ?, ?)',
+        )
+        .run(stt.keyProvider, model, source, p.id, Date.now(), seconds);
     if (!r.words?.length) throw new Error('The transcript came back without word timings.');
-    const segs = segmentWords(r.words, o.pauseMs, o.maxLineMs);
+    o.onProgress?.('listen', 1);
+    let who: number[] | undefined;
+    if (o.speakers) {
+      const [x] = (await decodeFloat(file, 16000)) as [Float32Array];
+      const turns = await diarize(x, {
+        ...(typeof o.speakers === 'number' ? { speakers: o.speakers } : {}),
+        signal: o.signal,
+        onProgress: (s) => o.onProgress?.('speakers', s),
+      });
+      if (turns.length) who = speakersOfWords(r.words, turns);
+    }
+    const segs = segmentWords(r.words, o.pauseMs, o.maxLineMs, who);
+    const name = (n: number) => `${p.language.startsWith('ar') ? 'متحدث' : 'Speaker'} ${n + 1}`;
     const prefix = o.prefix || 'seg';
     const res = upsertLines(
       p.id,
@@ -381,13 +454,42 @@ export async function transcribeToLines(
         text: s.text,
         startMs: s.startMs,
         endMs: s.endMs,
+        ...(s.speaker !== undefined ? { character: name(s.speaker) } : {}),
       })),
     );
-    if (o.useAsBed ?? VIDEO.test(file)) updateProject(p.id, { assemble: { mode: 'timeline', bedFile: file } });
-    return { lines: segs.length, added: res.added, updated: res.updated, seconds, engine: stt.id, model };
+    if (o.removeVoices)
+      await useBackground(p.id, file, { signal: o.signal, onProgress: (s) => o.onProgress?.('voices', s) });
+    else if (o.useAsBed ?? VIDEO.test(file))
+      updateProject(p.id, { assemble: { mode: 'timeline', bedFile: file, bedGainDb: DEFAULT_ASSEMBLE.bedGainDb } });
+    return {
+      lines: segs.length,
+      speakers: new Set(who).size,
+      added: res.added,
+      updated: res.updated,
+      seconds,
+      engine: stt.id,
+      model,
+    };
   } finally {
     fs.rmSync(tmp, { force: true });
   }
+}
+
+/**
+ * Dub over the original music and effects: take the voices out of a recording and mix what is left under the new
+ * voices at its own level. The file is kept with the project's audio.
+ */
+export async function useBackground(
+  projectId: string,
+  file: string,
+  o: { signal?: AbortSignal; onProgress?: (share: number) => void } = {},
+): Promise<{ file: string }> {
+  const p = getProject(projectId);
+  if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
+  const out = path.join(takesDir(p.id), `background-${Date.now().toString(36)}.flac`);
+  await separateVoice(file, { background: out }, o);
+  updateProject(p.id, { assemble: { mode: 'timeline', bedFile: out, bedGainDb: 0 } });
+  return { file: out };
 }
 
 /** Put a dubbed voice track back onto a video (copies the picture, replaces the audio). */

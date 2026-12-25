@@ -1,9 +1,15 @@
+import { hasArabic } from '@rawi/core/arabic';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Line, type LineStatus, type Project, type Take, takeUrl, type Voicing } from './api.ts';
+import { GenerateDialog } from './GenerateDialog.tsx';
+import { LineVersions } from './HistoryTab.tsx';
 import { Icon, type IconName } from './Icons.tsx';
 import { useI18n } from './i18n.ts';
 import { useNav } from './nav.ts';
 import { RecordButton } from './Recorder.tsx';
+import { ReplaceDialog } from './ReplaceDialog.tsx';
+import { FindSound, MeaningSearch, SuggestSounds } from './SoundDialogs.tsx';
+import { TakeTools } from './TakeTools.tsx';
 import { cleanError, EmptyState, Field, looksLikeQuran, Modal, PlayButton, Segmented, useToast } from './ui.tsx';
 import { VoicePicker } from './VoiceTab.tsx';
 
@@ -48,6 +54,9 @@ export function ScriptTab({ project, lines, takes, reload }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const [plan, setPlan] = useState<{ keys?: string[]; onlyMissing?: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
+  const [replacing, setReplacing] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [meaning, setMeaning] = useState(false);
 
   const takesByLine = useMemo(() => {
     const m = new Map<string, Take[]>();
@@ -141,6 +150,18 @@ export function ScriptTab({ project, lines, takes, reload }: Props) {
           </label>
         )}
         <span className="grow" />
+        <button type="button" onClick={() => setMeaning(true)} disabled={!lines.length} title={t('meaningHint')}>
+          <Icon name="sparkles" size={15} />
+          {t('meaningTitle')}
+        </button>
+        <button type="button" onClick={() => setSuggesting(true)} disabled={!lines.length}>
+          <Icon name="sfx" size={15} />
+          {t('soundsSuggest')}
+        </button>
+        <button type="button" onClick={() => setReplacing(true)} disabled={!lines.length}>
+          <Icon name="search" size={15} />
+          {t('replaceTitle')}
+        </button>
         <button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" size={15} />
           {t('addLine')}
@@ -379,6 +400,31 @@ export function ScriptTab({ project, lines, takes, reload }: Props) {
       {plan && (
         <GenerateDialog project={project} plan={plan} onClose={() => setPlan(null)} reload={reload} toast={toast} />
       )}
+      {suggesting && (
+        <SuggestSounds
+          project={project}
+          keys={[...selected]}
+          onClose={() => setSuggesting(false)}
+          onAdded={(keys) => {
+            setSuggesting(false);
+            setSelected(new Set(keys));
+            reload();
+          }}
+        />
+      )}
+      {meaning && (
+        <MeaningSearch
+          project={project}
+          onClose={() => setMeaning(false)}
+          onOpen={(key) => {
+            setMeaning(false);
+            setOpen(key);
+          }}
+        />
+      )}
+      {replacing && (
+        <ReplaceDialog project={project} selected={[...selected]} onClose={() => setReplacing(false)} onDone={reload} />
+      )}
       {adding && (
         <AddLine
           onClose={() => setAdding(false)}
@@ -469,6 +515,15 @@ function AddLine({
   );
 }
 
+const draftOf = (line: Line) => ({
+  text: line.text,
+  tashkeel: line.tashkeel ?? '',
+  character: line.character ?? '',
+  style: line.style ?? '',
+  notes: line.notes ?? '',
+  kind: (line.kind ?? 'speech') as Kind,
+});
+
 function LineEditor({
   project,
   line,
@@ -488,16 +543,12 @@ function LineEditor({
 }) {
   const { t } = useI18n();
   const toast = useToast();
-  const [draft, setDraft] = useState({
-    text: line.text,
-    tashkeel: line.tashkeel ?? '',
-    character: line.character ?? '',
-    style: line.style ?? '',
-    notes: line.notes ?? '',
-    kind: (line.kind ?? 'speech') as Kind,
-  });
+  const [draft, setDraft] = useState(() => draftOf(line));
   const [voice, setVoice] = useState<Partial<Voicing>>(line.voice ?? {});
-  const [showVoice, setShowVoice] = useState(Boolean(line.voice));
+  const [finding, setFinding] = useState(false);
+  const [showVoice, setShowVoice] = useState(
+    Boolean(line.voice && Object.keys(line.voice).some((k) => k !== 'settings' || line.kind === 'speech')),
+  );
   const dirty =
     draft.text !== line.text ||
     draft.tashkeel !== (line.tashkeel ?? '') ||
@@ -507,11 +558,30 @@ function LineEditor({
     draft.kind !== (line.kind ?? 'speech') ||
     JSON.stringify(voice) !== JSON.stringify(line.voice ?? {});
 
+  // The line changed elsewhere (undo, a restored version, an agent): show it, unless there is unsaved typing.
+  const base = useRef(line);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const old = base.current;
+    base.current = line;
+    const was = JSON.stringify(draftOf(old));
+    setDraft((d) => (JSON.stringify(d) === was ? draftOf(line) : d));
+    setVoice((v) => (JSON.stringify(v) === JSON.stringify(old.voice ?? {}) ? (line.voice ?? {}) : v));
+  }, [line]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('dialog[open]') && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+
+  const setSound = (patch: { durationSeconds?: number; loop?: boolean }) =>
+    setVoice((v) => {
+      const settings = Object.fromEntries(
+        Object.entries({ ...v.settings, ...patch }).filter(([, x]) => x !== undefined),
+      );
+      const { settings: _old, ...rest } = v;
+      return Object.keys(settings).length ? { ...rest, settings } : rest;
+    });
 
   const save = async () => {
     try {
@@ -625,13 +695,40 @@ function LineEditor({
       <Field label={t('notes')} wide>
         <input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
       </Field>
+      {draft.kind !== 'speech' && (
+        <div className="row wrap">
+          <Field label={t('soundSeconds')}>
+            <input
+              type="number"
+              min={0.5}
+              max={120}
+              step={0.5}
+              placeholder={t('soundSecondsAuto')}
+              value={voice.settings?.durationSeconds ?? ''}
+              onChange={(e) => setSound({ durationSeconds: e.target.value ? Number(e.target.value) : undefined })}
+            />
+          </Field>
+          {draft.kind === 'sfx' && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={Boolean(voice.settings?.loop)}
+                onChange={(e) => setSound({ loop: e.target.checked || undefined })}
+              />
+              {t('soundLoopOn')}
+            </label>
+          )}
+        </div>
+      )}
       <label className="check">
         <input
           type="checkbox"
           checked={showVoice}
           onChange={(e) => {
             setShowVoice(e.target.checked);
-            if (!e.target.checked) setVoice({});
+            // A sound keeps its length and loop: they are not a voice.
+            if (!e.target.checked)
+              setVoice(draft.kind !== 'speech' && voice.settings ? { settings: voice.settings } : {});
           }}
         />
         {t('overrideVoice')}
@@ -643,6 +740,12 @@ function LineEditor({
         <button type="button" disabled={!dirty} onClick={save}>
           {t('save')}
         </button>
+        {draft.kind !== 'speech' && (
+          <button type="button" onClick={() => setFinding(true)}>
+            <Icon name="search" size={15} />
+            {t('findSound')}
+          </button>
+        )}
         {draft.kind === 'speech' && <RecordButton lineId={line.id} onSaved={reload} />}
         <button
           type="button"
@@ -656,6 +759,28 @@ function LineEditor({
           {takes.length ? t('regenerate') : t('generate')}
         </button>
       </div>
+
+      {finding && (
+        <FindSound
+          line={line}
+          onClose={() => setFinding(false)}
+          onUsed={() => {
+            setFinding(false);
+            reload();
+          }}
+        />
+      )}
+
+      <LineVersions
+        lineId={line.id}
+        version={`${line.updatedAt}`}
+        onRestored={() => {
+          // Drop unsaved typing: the user asked for this version.
+          setDraft(draftOf(line));
+          setVoice(line.voice ?? {});
+          reload();
+        }}
+      />
 
       <h4>
         {t('takes')} ({takes.length})
@@ -688,6 +813,14 @@ function LineEditor({
                     ))}
                   </div>
                 )}
+                {line.kind === 'speech' && (
+                  <TakeTools
+                    take={tk}
+                    arabic={hasArabic(line.text)}
+                    quran={looksLikeQuran(tk.textUsed)}
+                    onChanged={reload}
+                  />
+                )}
               </div>
               {approved ? (
                 <button type="button" className="link" onClick={() => api.unapproveLine(line.id).then(reload)}>
@@ -712,120 +845,5 @@ function LineEditor({
         })}
       </ul>
     </aside>
-  );
-}
-
-function GenerateDialog({
-  project,
-  plan,
-  onClose,
-  reload,
-  toast,
-}: {
-  project: Project;
-  plan: { keys?: string[]; onlyMissing?: boolean };
-  onClose: () => void;
-  reload: () => void;
-  toast: (m: string, k?: 'ok' | 'error' | 'info') => void;
-}) {
-  const { t } = useI18n();
-  const [force, setForce] = useState(false);
-  const [est, setEst] = useState<{
-    toGenerate: number;
-    cached: number;
-    chars: number;
-    byProvider: Record<string, { chars: number; cost: number | null }>;
-  }>();
-  const [job, setJob] = useState<{ id: string; done: number; total: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api
-      .estimate(project.id, { ...plan, force })
-      .then(setEst)
-      .catch((e) => setError(cleanError(e)));
-  }, [project.id, plan, force]);
-
-  const jobId = job?.id;
-  useEffect(() => {
-    if (!jobId) return;
-    return window.rawi.onProgress((p) => {
-      if (p.jobId === jobId && !p.ended) setJob((j) => (j ? { ...j, done: p.done, total: p.total } : j));
-    });
-  }, [jobId]);
-
-  const stopped = useRef(false);
-  const stop = () => {
-    if (!jobId || stopped.current) return;
-    stopped.current = true;
-    api.cancel(jobId).catch((e) => toast(cleanError(e), 'error'));
-  };
-
-  const run = async () => {
-    const id = crypto.randomUUID();
-    setJob({ id, done: 0, total: est?.toGenerate ?? 0 });
-    try {
-      const results = await api.generate(id, project.id, { ...plan, force });
-      const failed = results.filter((r) => r.error);
-      toast(
-        t(stopped.current ? 'stoppedSummary' : 'doneSummary', {
-          ok: results.length - failed.length,
-          failed: failed.length,
-        }),
-        failed.length ? 'error' : stopped.current ? 'info' : 'ok',
-      );
-      if (failed[0]?.error) toast(`${failed[0].key}: ${failed[0].error}`, 'error');
-    } catch (e) {
-      toast(cleanError(e), 'error');
-    } finally {
-      reload();
-      onClose();
-    }
-  };
-
-  return (
-    <Modal title={t('estimateTitle')} icon="wand" onClose={job ? stop : onClose}>
-      {error && <p className="warn">{error}</p>}
-      {!est && !error && <p>{t('loading')}</p>}
-      {est && !job && (
-        <>
-          <p>
-            {est.toGenerate
-              ? t('estimateBody', { n: est.toGenerate, chars: est.chars.toLocaleString(), cached: est.cached })
-              : t('noCost')}
-          </p>
-          <ul className="muted">
-            {Object.entries(est.byProvider).map(([p, b]) => (
-              <li key={p}>
-                {p}: {b.chars.toLocaleString()} {b.cost !== null ? `≈ $${b.cost}` : ''}
-              </li>
-            ))}
-          </ul>
-          <label className="check">
-            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-            {t('forceNew')}
-          </label>
-          <div className="row end">
-            <button type="button" onClick={onClose}>
-              {t('cancel')}
-            </button>
-            <button type="button" className="primary" onClick={run} disabled={!est.toGenerate && !est.cached}>
-              {t('run')}
-            </button>
-          </div>
-        </>
-      )}
-      {job && (
-        <>
-          <p>{t('progress', { done: job.done, total: job.total })}</p>
-          <progress max={Math.max(job.total, 1)} value={job.done} />
-          <div className="row end">
-            <button type="button" className="danger" onClick={stop}>
-              {t('stop')}
-            </button>
-          </div>
-        </>
-      )}
-    </Modal>
   );
 }

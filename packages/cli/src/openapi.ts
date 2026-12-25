@@ -20,6 +20,13 @@ const projectParam = {
   schema: { type: 'string' },
 };
 const keyParam = { name: 'key', in: 'path', required: true, description: 'Line key', schema: { type: 'string' } };
+const checkpointParam = {
+  name: 'checkpoint',
+  in: 'path',
+  required: true,
+  description: 'Checkpoint name or id',
+  schema: { type: 'string' },
+};
 const idParam = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
 
 export function openApi(server: string): Obj {
@@ -197,7 +204,7 @@ export function openApi(server: string): Obj {
       },
       '/v1/projects/{project}/estimate': {
         post: {
-          summary: 'Characters and cost before generating',
+          summary: 'Characters, requests and estimated cost before generating',
           parameters: [projectParam],
           requestBody: body(ref('Select')),
           responses: ok(),
@@ -255,6 +262,98 @@ export function openApi(server: string): Obj {
           responses: ok(),
         },
       },
+      '/v1/local-models': {
+        get: { summary: 'Models that run on this computer: size, licence, ready', responses: ok() },
+      },
+      '/v1/projects/{project}/best': {
+        post: {
+          summary: 'Takes of lines from best to worst by their checks; approve picks the best',
+          parameters: [projectParam],
+          requestBody: body({
+            type: 'object',
+            properties: { keys: { type: 'array', items: { type: 'string' } }, approve: { type: 'boolean' } },
+          }),
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/search': {
+        post: {
+          summary: 'Lines by meaning; without a query, pairs of lines that say nearly the same',
+          parameters: [projectParam],
+          requestBody: body({
+            type: 'object',
+            properties: { query: { type: 'string' }, limit: { type: 'integer' } },
+          }),
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/sounds/suggest': {
+        post: {
+          summary: 'Sounds the script calls for, with prompts (uses a Claude or Gemini key; adds nothing)',
+          parameters: [projectParam],
+          requestBody: body({
+            type: 'object',
+            properties: { keys: { type: 'array', items: { type: 'string' } }, music: { type: 'boolean' } },
+          }),
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/sounds': {
+        post: {
+          summary: 'Add suggested sounds as lines',
+          parameters: [projectParam],
+          requestBody: body({ type: 'object', required: ['ideas'], properties: { ideas: { type: 'array' } } }),
+          responses: ok(),
+        },
+      },
+      '/v1/sounds/search': {
+        post: {
+          summary: "The user's own sounds that fit a description",
+          requestBody: body({
+            type: 'object',
+            required: ['query'],
+            properties: { query: { type: 'string' }, limit: { type: 'integer' } },
+          }),
+          responses: ok(),
+        },
+      },
+      '/v1/takes/{id}/clean': {
+        post: {
+          summary: 'A new take without background noise',
+          parameters: [idParam],
+          requestBody: body({
+            type: 'object',
+            properties: { strength: { type: 'number' }, approve: { type: 'boolean' } },
+          }),
+          responses: ok(),
+        },
+      },
+      '/v1/takes/{id}/convert': {
+        post: {
+          summary: "The same performance in another voice (voiceTakeId needs consent: true from the voice's owner)",
+          parameters: [idParam],
+          requestBody: body({
+            type: 'object',
+            properties: {
+              voice: { type: 'string' },
+              voiceTakeId: { type: 'string' },
+              consent: { type: 'boolean' },
+              approve: { type: 'boolean' },
+            },
+          }),
+          responses: ok(),
+        },
+      },
+      '/v1/takes/{id}/recitation': {
+        post: {
+          summary: 'Words of a Quran passage to listen to again (does not judge tajweed)',
+          parameters: [idParam],
+          responses: ok(),
+        },
+      },
+      '/v1/takes/{id}/dialect': {
+        post: { summary: 'Which Arabic a take sounds like (a hint)', parameters: [idParam], responses: ok() },
+      },
       '/v1/projects/{project}/review': {
         get: { summary: 'Review queue', parameters: [projectParam], responses: ok() },
       },
@@ -298,7 +397,84 @@ export function openApi(server: string): Obj {
           responses: ok(),
         },
       },
-      '/v1/usage': { get: { summary: 'Characters used today and in the last 30 days', responses: ok() } },
+      '/v1/projects/{project}/history': {
+        get: {
+          summary: 'Revisions, newest first (key: only those that changed a line; before: revision id for paging)',
+          parameters: [
+            projectParam,
+            ...['key', 'limit', 'before'].map((name) => ({ name, in: 'query', schema: { type: 'string' } })),
+          ],
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/history/{rev}': {
+        get: {
+          summary: 'What a revision changed, field by field',
+          parameters: [projectParam, { name: 'rev', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/undo': {
+        post: {
+          summary: 'Undo the last revision, or the one given (lines edited since are left and reported)',
+          parameters: [projectParam],
+          requestBody: body({ type: 'object', properties: { rev: { type: 'string' } } }),
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/redo': {
+        post: { summary: 'Apply the last undone revision again', parameters: [projectParam], responses: ok() },
+      },
+      '/v1/projects/{project}/checkpoints': {
+        get: { summary: 'Named points in the history', parameters: [projectParam], responses: ok() },
+        post: {
+          summary: 'Name the present state',
+          parameters: [projectParam],
+          requestBody: body({ type: 'object', required: ['name'], properties: { name: { type: 'string' } } }),
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/checkpoints/{checkpoint}': {
+        get: {
+          summary: 'What changed since a checkpoint, and the keys of lines to generate or export again',
+          parameters: [projectParam, checkpointParam],
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/checkpoints/{checkpoint}/restore': {
+        post: {
+          summary: 'Put the project back to a checkpoint (a new revision: it can be undone)',
+          parameters: [projectParam, checkpointParam],
+          responses: ok(),
+        },
+      },
+      '/v1/projects/{project}/replace': {
+        post: {
+          summary: 'Find and replace across lines; without apply: true, only shows what would change',
+          parameters: [projectParam],
+          requestBody: body({
+            type: 'object',
+            required: ['find', 'replace'],
+            properties: {
+              find: { type: 'string' },
+              replace: { type: 'string' },
+              fields: {
+                type: 'array',
+                items: { enum: ['text', 'tashkeel', 'character', 'style', 'notes', 'section'] },
+              },
+              matchCase: { type: 'boolean' },
+              wholeWord: { type: 'boolean' },
+              ignoreMarks: { type: 'boolean' },
+              keys: { type: 'array', items: { type: 'string' } },
+              apply: { type: 'boolean' },
+            },
+          }),
+          responses: ok(),
+        },
+      },
+      '/v1/usage': {
+        get: { summary: 'Characters, requests and estimated cost, today and in the last 30 days', responses: ok() },
+      },
       '/v1/webhooks': {
         get: { summary: 'Webhooks and the events they can receive', responses: ok() },
         post: {

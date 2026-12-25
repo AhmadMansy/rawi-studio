@@ -27,14 +27,20 @@ app-specific names, paths and presets out of the code (projects hold those). Pla
   (migrations array; append, never edit old ones), `secrets.ts`, `voicelab.ts` (design, clone),
   `translate.ts` (translation engines, paired projects), `splice.ts` (fix words of a take from another take), `assemble.ts` (sequence/timeline render, media →
   timed lines, mux), `books.ts` (EPUB), `webhooks.ts`, `api-token.ts`, `mcp-clients.ts` (config of every MCP client),
-  `sidecar.ts` (local models: Python env, server process; script in `packages/sidecar`).
+  `history.ts` + `history-context.ts` (versions of every edit; triggers in `db.ts`), `billing.ts` (cost, quotas, usage report),
+  `batch.ts` (several lines in one request, cutting the audio), `replace.ts`, `bundle.ts` + `zip.ts` (`.rawi` files),
+  `sidecar.ts` (local models: Python env, server process; script in `packages/sidecar`),
+  `models.ts` (ONNX models inside the app: list, terms, downloads, sessions), `dsp.ts` (FFT, mels, seeded noise),
+  `local-audio.ts` (speech detection, noise, separation, speakers, naturalness, watermark), `local-stt.ts` (Whisper),
+  `embeddings.ts` (cached vectors), `sounds.ts` (prompt translation, suggestions, sound search), `voice-tools.ts` (clean,
+  convert, dialect, wrong voice, best take, recitation, search by meaning), `text-ai.ts` (small JSON jobs for Claude/Gemini).
 - `packages/cli/src` — `cli.ts` (commands), `mcp.ts` (`createMcpServer()`, used by stdio and HTTP),
   `server.ts` (local HTTP API: REST, OpenAI-compatible speech, MCP over HTTP) and `openapi.ts`. Run directly
   with Node's type stripping: imports use `.ts` extensions and only erasable TS syntax (no enums, no
   parameter props). The desktop app bundles `@rawi/cli/server` and `@rawi/cli/mcp` (`src/main/mcp-server.ts`
   is the stdio entry MCP clients start with `ELECTRON_RUN_AS_NODE=1`).
 - `apps/desktop` — `src/main` (IPC API object, `rawi-audio://` protocol, `updater.ts`), `src/preload`,
-  `src/renderer/src` (React; strings in `i18n.ts`, `i18n-shell.ts` and `i18n-studio.ts`, both `ar` and `en`
+  `src/renderer/src` (React; strings in `i18n.ts`, `i18n-shell.ts`, `i18n-studio.ts`, `i18n-versions.ts` and `i18n-models.ts`, both `ar` and `en`
   required for every key).
 - Crowd validation: `packages/core/src/crowd-protocol.ts` (the contract; the page keeps a copy, so change both together; no Node
   imports), `crowd.ts` (link, publish, pull, apply; `crowd_links` table), `providers/crowd.ts` (publish
@@ -66,6 +72,15 @@ RAWI_APPS_ROOT=<dir>                # tests: where local apps (Voxarium, VoiceSt
 - The local API listens on 127.0.0.1 only, checks the Host header, refuses browser origins not in
   `api.allowedOrigins`, and needs the token from `api-token.ts` on every route except discovery/OpenAPI.
   Projects with the agent switch off are invisible to it; only the app may change that switch.
+- Edits are versioned by SQL triggers on `lines`, `projects` and `lexicon`. A new column there must be added to
+  `HISTORY_COLUMNS` (`db.ts`) or undo will not bring it back. Entry points run work inside
+  `withHistory({ source, action }, fn)` so one user action or tool call is one revision. Going back is always a new
+  revision and never touches the agent switch (`mcp_enabled`).
+- Every paid call records its usage through `logUsage` (requests, tokens, tier, cost). A provider's `billing` says how it
+  charges (`unit`, `requestQuota`, `price`, `flex`, `lineBreak`), with the date and page the prices came from. Gemini bills
+  by token and limits requests: do not describe shared requests as cheaper there. Audio of a shared request is only cut
+  when the cut is certain (`splitBatch` returns null otherwise).
+- Usage shown to agents or the API uses `usageReport(days, { shared: true })`, which leaves out hidden projects.
 - Webhooks are not exposed over MCP. Payloads carry ids, keys, counts and paths, never keys or audio.
 - Voice cloning requires `consent: true` (UI checkbox, MCP/CLI flag); never clone without the user asking.
 - Sound lines (`kind` `sfx`/`music`) use `Provider.soundEffect` / `music`; the text is the prompt and
@@ -105,6 +120,15 @@ RAWI_APPS_ROOT=<dir>                # tests: where local apps (Voxarium, VoiceSt
   if its code and weights allow commercial use; note licence and date in the engine list. The server stays on
   127.0.0.1 with its token; everything it installs lives in `<data>/sidecar`. `RAWI_SIDECAR_URL` +
   `RAWI_SIDECAR_TOKEN` point at a server started by hand; the `dummy` engine is for tests.
+- Models inside the app (`AUDIO_MODELS` in `models.ts`): pin repo, revision, size and SHA-256; code, weights **and the base
+  weights** must allow commercial use. A licence with conditions goes in `terms`; only a person may accept it (app click or
+  CLI `--accept`), never MCP or the API. Sessions run through `withSession` (one at a time, freed when idle). A feature
+  without its model says which one is missing (`requireModel`), and the app offers it with `NeedsModels`.
+  Texts per model in the app: `model_<id>`, `modelAbout_<id>`, `terms_<termsId>_<n>`.
+- The recitation check only lists words to listen to again. Never word it as a verdict, and never score Quran lines with
+  `naturalness` (it rates a master reciter as unnatural).
+- `convertVoice` with `voiceTakeId` copies a voice: it needs `consent: true` like cloning. `useSound` only takes files of
+  takes and of `sounds.folders`.
 - Packaging: `apps/desktop/electron-builder.ts` (a `.yml` next to it would win: do not add one). Signing turns on
   only when its secrets are set; package with `pnpm exec electron-builder`, never `npx` (it drops native
   modules). Auto-update (`src/main/updater.ts`) is off in dev and falls back to "open the release page" when the

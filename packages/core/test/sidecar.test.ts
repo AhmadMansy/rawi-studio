@@ -58,6 +58,12 @@ function wav(seconds: number, rate = 24000): Buffer {
   return b;
 }
 
+// Long requests go through node:http; here they reach the stubbed fetch like the others.
+vi.mock('../src/providers/long-post.ts', () => ({
+  longPost: (url: string, headers: Record<string, string>, body: string, signal: AbortSignal) =>
+    fetch(url, { method: 'POST', headers, body, signal }),
+}));
+
 type Call = { url: string; init: RequestInit };
 function mockFetch(reply: (c: Call) => Response): Call[] {
   const calls: Call[] = [];
@@ -391,6 +397,16 @@ describe.skipIf(!python)('sidecar end to end (real Python, dummy engine)', () =>
       expect((await sidecar.listVoices('')).some((x) => x.id === v?.id)).toBe(true);
       const cloned = await sidecar.synthesize('', { text: 'hello there', model: 'dummy', voice: v?.id as string });
       expect(cloned.audio.subarray(0, 4).toString()).toBe('RIFF');
+
+      // Voice conversion: the dummy engine gives the recording back.
+      const convert = (headers: Record<string, string>, body: unknown) =>
+        fetch(`${t.url}/convert`, { method: 'POST', headers, body: JSON.stringify(body) });
+      const auth = { Authorization: `Bearer ${t.token}` };
+      const say = wav(1);
+      expect((await convert({}, {})).status).toBe(401);
+      const same = await convert(auth, { audio_base64: say.toString('base64') });
+      expect(Buffer.from(await same.arrayBuffer()).equals(say)).toBe(true);
+      expect((await convert(auth, { audio_base64: 'bm90IGF1ZGlv' })).status).toBe(400);
 
       const short = await sidecar
         .cloneVoice?.('', { name: 'x', files: [{ data: wav(0.5), mime: 'audio/wav', name: 'x.wav' }] })

@@ -8,6 +8,7 @@ import { fish } from './fish.ts';
 import { gemini } from './gemini.ts';
 import { googleCloud } from './google-cloud.ts';
 import { inworld } from './inworld.ts';
+import { localSounds } from './local-sounds.ts';
 import { minimax } from './minimax.ts';
 import { openai } from './openai.ts';
 import { openaiCompatible } from './openai-compatible.ts';
@@ -32,6 +33,7 @@ export const PROVIDERS: Provider[] = [
   voxarium,
   voicestudio,
   sidecar,
+  localSounds,
   openaiCompatible,
   deepgram,
   inworld,
